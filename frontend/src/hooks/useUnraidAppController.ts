@@ -146,21 +146,6 @@ export function useUnraidAppController() {
     };
   }, [message]);
 
-  const filteredContainers = useMemo(() => {
-    const containers = docker?.containers ?? [];
-    const query = dockerSearch.trim().toLowerCase();
-    if (!query) {
-      return containers;
-    }
-
-    return containers.filter((container) =>
-      [container.name, container.image, container.stateLabel, container.network]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [docker, dockerSearch]);
-
   const filteredVms = useMemo(() => {
     const vms = vmsData?.vms ?? [];
     const query = vmSearch.trim().toLowerCase();
@@ -269,7 +254,6 @@ export function useUnraidAppController() {
     setTrustSelfSigned,
     isSavingSetup,
     isTestingSetup,
-    filteredContainers,
     filteredVms,
     canWriteControls,
     activeServer,

@@ -97,8 +97,8 @@ export default function App() {
 
         {app.setupDone && app.tab === "docker" && (
           <DockerTab
+            key={app.activeServerId ?? "default"}
             docker={app.docker}
-            filteredContainers={app.filteredContainers}
             dockerSearch={app.dockerSearch}
             onDockerSearchChange={app.setDockerSearch}
             onOpenContainerInfo={app.setDockerInfoOpenId}

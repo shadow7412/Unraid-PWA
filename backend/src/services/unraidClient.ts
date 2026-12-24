@@ -363,6 +363,11 @@ export async function fetchArray(): Promise<ArrayResponse> {
 }
 
 export async function fetchDocker(): Promise<DockerResponse> {
+  // This query is intentionally independent: older Unraid versions or an
+  // organizer permission error must not invalidate the ordinary Docker list.
+  const organizer = gqlRequest<{ docker?: { organizer?: unknown } }>(
+    "query DockerOrganizer { docker { organizer { views { id rootId flatEntries { id type name parentId position meta { id names } } } } } }",
+  ).then((data) => data.docker?.organizer).catch(() => null);
   const queries = [
     "query Docker { docker { containers { id names image iconUrl webUiUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
     "query Docker { docker { containers { id names image iconUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
@@ -373,7 +378,7 @@ export async function fetchDocker(): Promise<DockerResponse> {
   for (const query of queries) {
     try {
       const data = await gqlRequest<unknown>(query);
-      return mapDocker(data);
+      return mapDocker(data, await organizer);
     } catch (error) {
       lastError = error;
     }
