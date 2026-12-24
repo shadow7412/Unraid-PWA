@@ -37,6 +37,11 @@ def image_fields(image):
         repo, tag = reference, None
     return {"repository":repo,"tag":tag,"digest":digest if sep else None}
 
+def deployment_revision(old, name, image, policy):
+    # A preview authorizes only this exact candidate, target and policy, not
+    # another digest merely because the running container hasn't changed.
+    return hashlib.sha256(json.dumps({"container": fingerprint(old), "name": name, "image": image, "policy": policy}, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
 def validate(old, name, image, policy):
     if old["Name"] != "/"+name or not old["State"]["Running"]:
         raise RuntimeError("Expected exact running container")
@@ -46,10 +51,19 @@ def validate(old, name, image, policy):
         raise RuntimeError("Unsupported container cleanup or volume inheritance")
     if any(m.get("Type") == "volume" and not m.get("Name") for m in old["Mounts"]):
         raise RuntimeError("Unidentified volume cannot be preserved")
-    if not DIGEST.fullmatch(image) or image not in policy["approved_images"]:
-        raise RuntimeError("Image is not an operator-approved immutable release")
-    if image_fields(image)["repository"] != image_fields(old["Config"]["Image"])["repository"]:
+    fields = image_fields(image)
+    if not DIGEST.fullmatch(image) or fields["tag"] is not None:
+        raise RuntimeError("Require a repository pinned to an immutable digest")
+    if fields["repository"] != image_fields(old["Config"]["Image"])["repository"]:
         raise RuntimeError("Cannot change repository")
+    # Existing exact-image allowlists remain supported. An operator may instead
+    # authorize one exact repository, avoiding manual edits for every digest.
+    # Mixing modes is rejected rather than silently broadening a narrow policy.
+    if "approved_repository" in policy:
+        if "approved_images" in policy or policy["approved_repository"] != fields["repository"]:
+            raise RuntimeError("Repository is not operator-approved")
+    elif not isinstance(policy.get("approved_images"), list) or image not in policy["approved_images"]:
+        raise RuntimeError("Image is not an operator-approved immutable release")
 
 def hook(policy, key, *args):
     if not policy.get(key): return
@@ -65,14 +79,15 @@ def deployment(request, policies):
     policy = policies[name]
     old = inspect(name)
     validate(old,name,image,policy)
-    revision = fingerprint(old)
+    state_revision = fingerprint(old)
+    revision = deployment_revision(old,name,image,policy)
     plan = {"name":name,"from":old["Config"]["Image"],"to":image,"revision":revision,"diff":{"repository":image_fields(image)["repository"],"tag":{"before":image_fields(old["Config"]["Image"])["tag"],"after":image_fields(image)["tag"]},"digest":{"before":image_fields(old["Config"]["Image"])["digest"],"after":image_fields(image)["digest"]}},"configuration":"preserve current runtime Config, HostConfig, mounts and labels; retain previous container only until health and configuration verification"}
     if request["action"] == "preview": return plan
     if request.get("revision") != revision: raise RuntimeError("Stale preview")
     if plan["from"] == image: raise RuntimeError("Already running requested image")
     cli("pull",image)
     hook(policy,"before",name,image)
-    if fingerprint(inspect(name)) != revision: raise RuntimeError("Container changed after preview")
+    if fingerprint(inspect(name)) != state_revision: raise RuntimeError("Container changed after preview")
     backup = name+"-before-"+old["Id"][:12]
     candidate_id = None
     renamed = False
