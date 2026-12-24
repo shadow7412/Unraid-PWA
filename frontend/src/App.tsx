@@ -20,7 +20,7 @@ export default function App() {
   const app = useUnraidAppController();
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
-  const showSetupForm = !app.setupDone || app.addServerOpen;
+  const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
 
   return (
     <main className={`app theme-${app.themeMode}`} style={app.appStyle}>
@@ -39,6 +39,13 @@ export default function App() {
           }}
           onOpenSettings={() => app.setSettingsOpen(true)}
         />
+
+        {!app.configurationKnown && (
+          <FrostedCard>
+            <SectionHeader title={app.offline ? "Unable to connect" : "Connecting to Unraid"} />
+            {app.offline ? <p role="status">Could not check server configuration. Retrying automatically.</p> : <SkeletonLine />}
+          </FrostedCard>
+        )}
 
         {showSetupForm && (
           <SetupForm
@@ -99,6 +106,8 @@ export default function App() {
           <DockerTab
             key={app.activeServerId ?? "default"}
             docker={app.docker}
+            activeServerId={app.activeServerId}
+            canWriteControls={app.canWriteControls && !app.offline}
             dockerSearch={app.dockerSearch}
             onDockerSearchChange={app.setDockerSearch}
             onOpenContainerInfo={app.setDockerInfoOpenId}

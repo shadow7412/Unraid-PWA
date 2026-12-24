@@ -431,7 +431,7 @@ export function mapDocker(data: unknown, organizer?: unknown): DockerResponse {
       endpoint,
       ports: portSummary ? (hasMorePorts ? `${portSummary}...` : portSummary) : "-",
       createdAt: formatEpochSeconds(item.created),
-      autoStart: Boolean(item.autoStart),
+      autoStart: typeof item.autoStart === "boolean" ? item.autoStart : null,
       stateLabel,
       status,
     };

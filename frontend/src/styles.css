@@ -1188,3 +1188,27 @@ button.docker-folder-toggle:disabled { opacity: 1; cursor: default; }
   .docker-list .docker-icon { width: 22px; height: 22px; }
   .docker-image { margin-left: 1.8rem; }
 }
+
+.docker-folder-header { display: flex; align-items: stretch; min-width: 0; gap: 0.3rem; }
+.docker-folder-header .docker-folder-toggle { min-width: 0; flex: 1; }
+.docker-folder-count { flex-shrink: 0; white-space: nowrap; }
+button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; align-self: stretch; flex-shrink: 0; }
+.folder-action-dialog { max-height: min(90dvh, 45rem); overflow-y: auto; }
+.folder-action-items { list-style: none; padding: 0; margin: 0.6rem 0; display: grid; gap: 0.35rem; }
+.folder-action-items li { display: grid; gap: 0.2rem; padding: 0.35rem 0.2rem; border-bottom: 1px solid rgba(var(--accent-rgb), 0.25); overflow-wrap: anywhere; }
+.folder-action-error { color: #fca5a5; }
+.app.theme-light .folder-action-error { color: #b91c1c; }
+
+/* Keep actions readable at narrow widths: the title and image yield space. */
+.docker-list, .docker-folder-content { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.docker-list .docker-container-card { min-width: 0; max-width: 100%; }
+.docker-list .docker-title { flex: 1; min-width: 0; }
+.docker-list .docker-title h3 { min-width: 0; }
+.docker-list .docker-card-actions { flex-shrink: 0; min-width: max-content; }
+.docker-list .docker-card-actions .pill { max-width: none; flex-shrink: 0; overflow: visible; text-overflow: clip; white-space: nowrap; }
+.docker-list .docker-card-actions > button { flex-shrink: 0; }
+.docker-autostart { display: inline-flex; flex-shrink: 0; opacity: 0.7; }
+.docker-autostart.on { opacity: 1; color: var(--accent); }
+.docker-autostart-detail { display: flex; align-items: center; gap: 0.3rem; }
+.docker-dialog-title h3 { white-space: normal; overflow-wrap: anywhere; }
+.docker-dialog-image { white-space: normal; user-select: text; }

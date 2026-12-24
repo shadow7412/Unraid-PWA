@@ -116,6 +116,7 @@ export type DockerOrganizerNode =
   | { type: "container"; containerId: string };
 
 export type DockerResponse = {
+  serverId?: string;
   summary: { running: number; stopped: number };
   organizer?: DockerOrganizerNode[] | null;
   containers: Array<{
@@ -127,7 +128,7 @@ export type DockerResponse = {
     endpoint: string;
     ports: string;
     createdAt: string;
-    autoStart: boolean;
+    autoStart: boolean | null;
     stateLabel: string;
     status: "running" | "stopped" | "unknown";
   }>;

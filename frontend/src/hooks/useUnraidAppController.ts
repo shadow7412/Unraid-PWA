@@ -34,6 +34,7 @@ export function useUnraidAppController() {
   const [trustSelfSigned, setTrustSelfSigned] = useState(true);
   const [serverName, setServerName] = useState("");
   const [setupDone, setSetupDone] = useState(false);
+  const [configurationKnown, setConfigurationKnown] = useState(false);
   const [offline, setOffline] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSetup, setIsSavingSetup] = useState(false);
@@ -75,6 +76,7 @@ export function useUnraidAppController() {
     updateIntervalMs,
     reloadNonce,
     setSetupDone,
+    setConfigurationKnown,
     setOffline,
     setIsLoading,
     setScopeInfo,
@@ -207,6 +209,7 @@ export function useUnraidAppController() {
     tab,
     setTab,
     setupDone,
+    configurationKnown,
     offline,
     isLoading,
     overview,

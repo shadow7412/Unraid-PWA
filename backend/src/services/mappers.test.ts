@@ -21,6 +21,14 @@ describe("mappers", () => {
     assert.equal(result.summary.stopped, 1);
   });
 
+  it("preserves known and unknown autostart states", () => {
+    const result = mapDocker({containers: [
+      {id:"a",name:"A",autoStart:true}, {id:"b",name:"B",autoStart:false},
+      {id:"c",name:"C"}, {id:"d",name:"D",autoStart:"false"}
+    ]});
+    assert.deepEqual(result.containers.map(c=>c.autoStart), [true,false,null,null]);
+  });
+
   it("does not lose Docker containers when organizer metadata is unavailable", () => {
     const result = mapDocker({ docker: { containers: [{ id: "a", name: "A" }] } });
     assert.equal(result.organizer, null);

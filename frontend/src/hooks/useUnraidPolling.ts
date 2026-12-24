@@ -16,6 +16,7 @@ type UseUnraidPollingInput = {
   updateIntervalMs: number;
   reloadNonce: number;
   setSetupDone: Dispatch<SetStateAction<boolean>>;
+  setConfigurationKnown: Dispatch<SetStateAction<boolean>>;
   setOffline: Dispatch<SetStateAction<boolean>>;
   setIsLoading: Dispatch<SetStateAction<boolean>>;
   setScopeInfo: Dispatch<SetStateAction<string[]>>;
@@ -98,6 +99,10 @@ export function useUnraidPolling(input: UseUnraidPollingInput): void {
         timeoutMs: REQUEST_TIMEOUT_MS,
       });
 
+      if (!stop) {
+        input.setConfigurationKnown(true);
+        input.setOffline(false);
+      }
       if (!status.configured) {
         if (!stop) {
           input.setSetupDone(false);
@@ -304,6 +309,7 @@ export function useUnraidPolling(input: UseUnraidPollingInput): void {
     input.updateIntervalMs,
     input.reloadNonce,
     input.setSetupDone,
+    input.setConfigurationKnown,
     input.setOffline,
     input.setIsLoading,
     input.setScopeInfo,
