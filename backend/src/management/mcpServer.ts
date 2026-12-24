@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import * as z from "zod/v4";
 import { DockerManagement } from "./dockerManagement.js";
+import type { PinnedImageClient } from "./pinnedImage.js";
 import { TemplateStore } from "./templateStore.js";
 
 const configType = z.enum(["Label", "Variable", "Path", "Port", "Device"]);
@@ -45,6 +46,7 @@ function failure(e: unknown) {
 }
 type Dependencies = {
   manager: DockerManagement;
+  pinned?: PinnedImageClient;
   templates?: TemplateStore;
   allowedWriteNames: ReadonlySet<string>;
   bearer: string;
@@ -181,6 +183,26 @@ export function createManagementApp(deps: Dependencies) {
         }
       },
     );
+    if (deps.pinned) {
+      const pinned = deps.pinned;
+      const image = z.string().regex(/^[a-z0-9][a-z0-9.:/_-]*@sha256:[0-9a-f]{64}$/);
+      server.registerTool("preview_pinned_image_deployment", {
+        description: "Read-only preview of an exact immutable image deployment through an operator-configured host adapter. Returns a revision; unrelated configuration is preserved.",
+        inputSchema: {name: z.string(), image},
+        annotations: {readOnlyHint:true, idempotentHint:true, openWorldHint:false},
+      }, async ({name,image}) => {
+        try { allow(name); return toolResult(await pinned({action:"preview",name,image})); }
+        catch (e) { return failure(e); }
+      });
+      server.registerTool("deploy_pinned_image", {
+        description: "Execute the explicitly approved, unchanged pinned-image preview using the configured host adapter, with health check and rollback. The adapter independently validates target and digest.",
+        inputSchema: {name: z.string(), image, revision},
+        annotations: {readOnlyHint:false, destructiveHint:true, idempotentHint:false, openWorldHint:false},
+      }, async ({name,image,revision}) => {
+        try { allow(name); return toolResult(await audited(name,"pinned-image-deploy",()=>pinned({action:"apply",name,image,revision}))); }
+        catch (e) { return failure(e); }
+      });
+    }
     if (deps.templates) {
       const templates = deps.templates;
       server.registerTool(

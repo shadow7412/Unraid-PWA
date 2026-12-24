@@ -11,10 +11,10 @@ export type Container = {
 export type LifecycleAction = "start" | "stop" | "restart" | "update";
 export type Graphql = <T>(query: string, variables?: Record<string, unknown>) => Promise<T>;
 
-export function createGraphqlClient(baseUrl: string, apiKey: string, fetcher = fetch): Graphql {
+export function createGraphqlClient(baseUrl: string, apiKey: string, fetcher = fetch, allowLocalHttp = false): Graphql {
   const base = new URL(baseUrl);
   if (
-    base.protocol !== "https:" ||
+    (base.protocol !== "https:" && !(allowLocalHttp && base.protocol === "http:" && base.hostname === "127.0.0.1")) ||
     base.username ||
     base.password ||
     base.search ||

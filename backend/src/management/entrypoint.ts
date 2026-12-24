@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pinnedImageClient } from "./pinnedImage.js";
 import { DockerManagement, createGraphqlClient } from "./dockerManagement.js";
 import { TemplateStore } from "./templateStore.js";
 import { createManagementApp } from "./mcpServer.js";
@@ -25,7 +26,7 @@ const names = new Set(
     .filter(Boolean),
 );
 if (names.has("*")) throw new Error("Wildcards are not permitted in the write allowlist");
-const manager = new DockerManagement(createGraphqlClient(url, apiKey), names);
+const manager = new DockerManagement(createGraphqlClient(url, apiKey, fetch, process.env.UNRAID_MCP_LOCAL_HTTP === "true"), names);
 let templates: TemplateStore | undefined;
 const root = process.env.UNRAID_MCP_TEMPLATE_ROOT,
   mapFile = process.env.UNRAID_MCP_TEMPLATE_MAP_FILE;
@@ -87,6 +88,7 @@ const app = createManagementApp({
   bearer,
   origins,
   audit,
+  pinned: process.env.UNRAID_MCP_DEPLOY_SOCKET ? pinnedImageClient(process.env.UNRAID_MCP_DEPLOY_SOCKET) : undefined,
 });
 const port = Number(process.env.UNRAID_MCP_PORT ?? 3002);
 app.listen(port, process.env.UNRAID_MCP_HOST ?? "127.0.0.1", () =>
