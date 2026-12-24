@@ -1,9 +1,10 @@
 import { LayoutGrid, Network, X } from "lucide-react";
 import { dockerIconProxyUrl, resolveDockerWebUiUrl } from "../../lib/ui";
-import type { DockerAction, DockerData } from "../../types";
+import type { DockerAction, DockerData, ServerRecord } from "../../types";
 import { DockerLogo } from "../DockerLogo";
 import { IconRow } from "../IconRow";
 import { StatusPill } from "../StatusPill";
+import { NativeTerminalHandoff } from "./NativeTerminalHandoff";
 import { UrlValue } from "./UrlValue";
 
 type DockerContainer = DockerData["containers"][number];
@@ -12,6 +13,8 @@ type DockerDetailsDialogProps = {
   container: DockerContainer;
   activeServerBaseUrl: string | undefined;
   canWriteControls: boolean;
+  nativeServer: ServerRecord | null;
+  nativeConsoleEnabled: boolean;
   onClose: () => void;
   onRequestAction: (action: DockerAction) => void;
 };
@@ -20,6 +23,8 @@ export function DockerDetailsDialog({
   container,
   activeServerBaseUrl,
   canWriteControls,
+  nativeServer,
+  nativeConsoleEnabled,
   onClose,
   onRequestAction,
 }: DockerDetailsDialogProps) {
@@ -110,6 +115,7 @@ export function DockerDetailsDialog({
           </button>
         </div>
         {!canWriteControls && <small>Write controls disabled: current API scopes are read-only.</small>}
+        <NativeTerminalHandoff server={nativeServer} target={{type:"container",container}} enabled={nativeConsoleEnabled} />
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { Boxes, Folder, Gauge, HardDrive, Monitor, type LucideIcon } from "lucide-react";
+import { Boxes, Folder, Gauge, HardDrive, Monitor, Terminal, type LucideIcon } from "lucide-react";
 import type { Tab } from "../../types";
 
 const TAB_LABELS: Record<Tab, string> = {
@@ -7,6 +7,7 @@ const TAB_LABELS: Record<Tab, string> = {
   shares: "Shares",
   docker: "Docker",
   vms: "VM",
+  terminal: "Terminal",
 };
 
 const TABS: Array<{ id: Tab; icon: LucideIcon }> = [
@@ -15,6 +16,7 @@ const TABS: Array<{ id: Tab; icon: LucideIcon }> = [
   { id: "shares", icon: Folder },
   { id: "docker", icon: Boxes },
   { id: "vms", icon: Monitor },
+  { id: "terminal", icon: Terminal },
 ];
 
 type AppTabBarProps = {
