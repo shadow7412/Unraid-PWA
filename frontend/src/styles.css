@@ -1212,3 +1212,7 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .docker-autostart-detail { display: flex; align-items: center; gap: 0.3rem; }
 .docker-dialog-title h3 { white-space: normal; overflow-wrap: anywhere; }
 .docker-dialog-image { white-space: normal; user-select: text; }
+
+.docker-list .docker-image { display: flex; min-width: 0; }
+.docker-image-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-image-digest { flex-shrink: 0; white-space: nowrap; }

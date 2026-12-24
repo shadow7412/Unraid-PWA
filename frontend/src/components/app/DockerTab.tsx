@@ -81,7 +81,9 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
       if (!container) return null;
       const autoStart = container.autoStart === true ? "Autostart on" : container.autoStart === false ? "Autostart off" : "Autostart unknown";
       const AutoStartIcon = container.autoStart === true ? Zap : container.autoStart === false ? ZapOff : CircleHelp;
-      const shortImage = container.image.replace(/(sha256:)([a-f0-9]{64})(?![a-f0-9])/gi, (_, prefix, digest) => prefix + digest.slice(0, 5) + "…");
+      const digestMatch = container.image.match(/(sha256:)([a-f0-9]{64})$/i);
+      const digestLabel = digestMatch ? digestMatch[1] + digestMatch[2].slice(0, 5) + "…" : null;
+      const imagePrefix = digestMatch ? container.image.slice(0, -digestMatch[0].length) : container.image;
       return (
         <FrostedCard className="docker-container-card" key={container.id}>
           <div className="row">
@@ -103,7 +105,9 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
               </button>
             </div>
           </div>
-          <small className="docker-image" title={container.image}>{shortImage}</small>
+          <small className="docker-image" title={container.image}>
+            <span className="docker-image-prefix">{imagePrefix}</span>{digestLabel && <span className="docker-image-digest">{digestLabel}</span>}
+          </small>
         </FrostedCard>
       );
     });

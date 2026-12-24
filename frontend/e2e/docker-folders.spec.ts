@@ -216,6 +216,11 @@ test("small screen keeps complete status and compact digest, details preserve fu
   ]});
   const card = page.locator(".docker-container-card").filter({hasText:name});
   await expect(card.locator(".docker-image")).toHaveText(image.replace(digest,"34435…"));
+  const digestVisible = await card.locator(".docker-image-digest").evaluate(el => {
+    const r=el.getBoundingClientRect(), p=el.parentElement!.getBoundingClientRect();
+    return r.right<=p.right && el.scrollWidth<=el.clientWidth;
+  });
+  expect(digestVisible).toBe(true);
   await expect(page.getByText("example/beta:stable",{exact:true})).toBeVisible();
   await expect(page.getByRole("img",{name:"Autostart on"})).toBeVisible();
   await expect(page.getByRole("img",{name:"Autostart off"})).toBeVisible();
