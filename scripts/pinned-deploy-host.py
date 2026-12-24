@@ -66,7 +66,7 @@ def deployment(request, policies):
     old = inspect(name)
     validate(old,name,image,policy)
     revision = fingerprint(old)
-    plan = {"name":name,"from":old["Config"]["Image"],"to":image,"revision":revision,"diff":{"repository":image_fields(image)["repository"],"tag":{"before":image_fields(old["Config"]["Image"])["tag"],"after":image_fields(image)["tag"]},"digest":{"before":image_fields(old["Config"]["Image"])["digest"],"after":image_fields(image)["digest"]}},"configuration":"preserve current runtime Config, HostConfig, mounts and labels; retain previous container for rollback"}
+    plan = {"name":name,"from":old["Config"]["Image"],"to":image,"revision":revision,"diff":{"repository":image_fields(image)["repository"],"tag":{"before":image_fields(old["Config"]["Image"])["tag"],"after":image_fields(image)["tag"]},"digest":{"before":image_fields(old["Config"]["Image"])["digest"],"after":image_fields(image)["digest"]}},"configuration":"preserve current runtime Config, HostConfig, mounts and labels; retain previous container only until health and configuration verification"}
     if request["action"] == "preview": return plan
     if request.get("revision") != revision: raise RuntimeError("Stale preview")
     if plan["from"] == image: raise RuntimeError("Already running requested image")
@@ -106,7 +106,15 @@ def deployment(request, policies):
             raise RuntimeError("Environment changed")
         if {(m["Source"],m["Destination"],m["RW"]) for m in new["Mounts"]} != {(m["Source"],m["Destination"],m["RW"]) for m in old["Mounts"]}:
             raise RuntimeError("Mounts changed")
-        return {**plan,"status":"deployed","rollbackContainer":backup,"containerId":new["Id"]}
+        # The old container exists only while rollback could be needed. A successful
+        # deployment keeps its immutable image reference, not a stopped container.
+        result={**plan,"status":"deployed","previousImage":plan["from"],"containerId":new["Id"]}
+        try:
+            cli("rm",backup)  # no -v, no image deletion
+        except subprocess.CalledProcessError:
+            # The new deployment passed; do not roll it back solely for cleanup failure.
+            result["cleanupWarning"]="Verified release deployed; previous stopped container needs cleanup"
+        return result
     except Exception:
         if candidate_id:
             subprocess.run(["docker","rm","-f",candidate_id],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
@@ -125,6 +133,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if not isinstance(request,dict): raise RuntimeError("Invalid request")
             result = deployment(request,self.server.policies)
+            if request["action"] == "apply":
+                print(json.dumps({"time":time.strftime("%FT%TZ",time.gmtime()),"name":result["name"],"from":result["from"],"to":result["to"],"status":result["status"]}),flush=True)
             data=json.dumps({"ok":True,"result":result}).encode()
             self.send_response(200)
         except Exception as e:

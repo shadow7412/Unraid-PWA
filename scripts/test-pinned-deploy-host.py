@@ -33,6 +33,8 @@ class Tests(unittest.TestCase):
             self.assertEqual(create.call_args.args[1]["Env"],OLD_STATE["Config"]["Env"])
             self.assertEqual(create.call_args.args[1]["Labels"],OLD_STATE["Config"]["Labels"])
             self.assertIn(unittest.mock.call("rename","fixture","fixture-before-old-id"),cli.call_args_list)
+            self.assertIn(unittest.mock.call("rm","fixture-before-old-id"),cli.call_args_list)
+            self.assertEqual(result["previousImage"],OLD)
     def test_port_tag_split(self):
         self.assertEqual(adapter.image_fields("registry.test:5000/fixture:tag"),{"repository":"registry.test:5000/fixture","tag":"tag","digest":None})
 if __name__=="__main__": unittest.main()
