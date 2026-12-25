@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { requireCsrf } from "../middleware/csrf.js";
 import { writeRateLimit } from "../middleware/writeRateLimit.js";
 import { writeAuditLog } from "../services/auditLog.js";
+import { readProgressiveOverview,invalidateProgressiveNotifications,forgetProgressiveOverview } from "../services/progressiveOverview.js";
 import {
   deleteServer,
   getAppSettings,
@@ -214,6 +215,7 @@ apiRouter.put("/servers/:id", requireCsrf, writeRateLimit, async (req, res) => {
       return;
     }
 
+    if(apiKey!==undefined||trustSelfSigned!==undefined)forgetProgressiveOverview(serverId);
     res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: "Unable to update server", detail: toErrorDetail(error) });
@@ -288,6 +290,7 @@ apiRouter.delete("/servers/:id", requireCsrf, writeRateLimit, async (req, res) =
       res.status(404).json({ error: "Server not found" });
       return;
     }
+    forgetProgressiveOverview(serverId);
     res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: "Unable to remove server", detail: toErrorDetail(error) });
@@ -330,6 +333,15 @@ async function scopedRead<T>(req:Request,res:Response,run:()=>Promise<T>){
 
 apiRouter.get("/overview", async (req, res) => {
   try {
+    if(req.query.part==="progressive"){
+      const server=await loadServer();
+      if(!server){res.status(409).json({error:"Server not configured"});return;}
+      const expected=req.get("x-unraid-server-id");
+      if(expected&&server.id!==expected){res.status(409).json({error:"Active server changed"});return;}
+      res.setHeader("Cache-Control","no-store");
+      res.json(readProgressiveOverview(server,req.query.intervalMs,req.query.cores==="1"));
+      return;
+    }
     await scopedRead(req,res,()=>req.query.part==="core"?fetchOverviewCore():req.query.part==="details"?fetchOverviewDetails() as Promise<unknown>:fetchOverview());
   } catch (error) {
     res.status(500).json({
@@ -456,11 +468,16 @@ apiRouter.post(
     const notificationId = parsedNotificationId.value;
 
     try {
+      const profile=await loadServer();
+      if(!profile){res.status(409).json({error:"Server not configured"});return;}
+      const expected=req.get("x-unraid-server-id");
+      if(expected&&expected!==profile.id){res.status(409).json({error:"Active server changed"});return;}
       await runAuditedAction({
         action: "notification:archive",
         target: notificationId,
-        run: () => archiveNotification(notificationId),
+        run: () => archiveNotification(notificationId,profile),
       });
+      invalidateProgressiveNotifications(profile.id);
       res.json({ ok: true });
     } catch (error) {
       res.status(500).json({

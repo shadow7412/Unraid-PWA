@@ -60,6 +60,8 @@ export function useUnraidAppController() {
   const [canWriteFromServer, setCanWriteFromServer] = useState(false);
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [servers, setServers] = useState<ServerRecord[]>([]);
+  const [expandedCoresFor, setExpandedCoresFor] = useState<string | null>(null);
+  const coresExpanded = tab === "overview" && activeServerId !== null && expandedCoresFor === activeServerId;
 
   const [themeMode, setThemeMode] = useState<"dark" | "light">("dark");
   const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT_COLOR);
@@ -84,7 +86,7 @@ export function useUnraidAppController() {
   const vmsData=sameProfile?vmsValue:null;
 
   useUnraidPolling({
-    tab,activeServerId,setupDone,offline,updateIntervalMs,
+    tab,activeServerId,setupDone,offline,updateIntervalMs,coresExpanded,
     reloadNonce,
     setSetupDone,
     setConfigurationKnown,
@@ -225,6 +227,8 @@ export function useUnraidAppController() {
     dataState,
     refreshData:()=>setReloadNonce(n=>n+1),
     overview,
+    coresExpanded,
+    setCoresExpanded:(open:boolean)=>setExpandedCoresFor(open?activeServerId:null),
     arrayData,
     sharesData,
     docker,

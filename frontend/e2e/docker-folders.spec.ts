@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import {dashboardSnapshot} from "./overview-fixture";
 
 const container = (id: string, name: string, image: string, status = "running") => ({
   id, name, image, status, stateLabel: status.toUpperCase(), iconUrl: "", network: "bridge",
@@ -42,7 +43,7 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
       "/api/servers/status": { configured: options.configured ?? true, id: "demo", name: "Demo", baseUrl: "http://example.test", scopes: options.write ? ["docker:update_any"] : ["read:docker", "read:vms", "read:array"], canWrite: Boolean(options.write) },
       "/api/servers": { activeServerId: "demo", servers: [{ id: "demo", name: "Demo", baseUrl: "http://example.test", accentColor: "orange" }] },
       "/api/settings/app": { themeMode: "dark", accentColor: "orange" },
-      "/api/overview": { cpuPercent: 0, memoryPercent: 0, parity: { status: "unknown" }, lastParityCheck: {}, ups: { devices: [] }, unreadNotifications: { total: 0 }, notifications: [], accessUrls: [] },
+      "/api/overview": dashboardSnapshot({ cpuPercent: 0, memoryPercent: 0, parity: { status: "unknown" }, lastParityCheck: {}, ups: { devices: [] }, unreadNotifications: { total: 0 }, notifications: [], accessUrls: [] }),
       "/api/array": { devices: [] },
       "/api/shares": { shares: [] },
       "/api/vms": { vms: [] },

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import {dashboardSnapshot} from "./overview-fixture";
 
 const config = {configured:true,id:"fixture",name:"Demo server",baseUrl:"http://example.invalid",scopes:["docker:update_any"],canWrite:true};
 const overview = {
@@ -19,7 +20,7 @@ const containers = [
 async function mock(page: import("@playwright/test").Page) {
   const responses: Record<string,unknown> = {
     "/api/servers/status":config, "/api/servers":{activeServerId:"fixture",servers:[config]},
-    "/api/settings/app":{themeMode:"dark",accentColor:"orange"}, "/api/overview":overview,
+    "/api/settings/app":{themeMode:"dark",accentColor:"orange"}, "/api/overview":dashboardSnapshot(overview),
     "/api/docker":{serverId:"fixture",summary:{running:1,stopped:1},organizerSource:"legacy",organizer:[{type:"folder",id:"legacy:media",name:"Service group",children:[{type:"container",containerId:"alpha"}]},{type:"container",containerId:"beta"}],containers},
     "/api/shares":{shares:[]}, "/api/array":{state:"STARTED",capacity:{used:"36 TB",free:"21 TB",total:"57 TB",usagePercent:63},parity:{status:"completed",errors:0,progress:100,running:false},devices:[{id:"parity",role:"parity",diskType:"array",isParity:true,pool:"parity",filesystem:"unknown",temp:"37 °C",size:"8 TB",used:"0 B",free:"0 B",errors:0,usagePercent:0},{id:"disk1",role:"array",diskType:"array",isParity:false,pool:"array",filesystem:"xfs",temp:"39 °C",size:"8 TB",used:"5 TB",free:"3 TB",errors:0,usagePercent:63},{id:"cache",role:"pool",diskType:"pool",isParity:false,pool:"cache",filesystem:"btrfs",temp:"40 °C",size:"1 TB",used:"400 GB",free:"600 GB",errors:0,usagePercent:40}]},"/api/array/unassigned":{serverId:"fixture",source:"plugin",devices:[{path:"/dev/sdz",model:"Unassigned fixture",vendor:"Example",size:"2 TB",interfaceType:"USB",health:"PASSED"}]}, "/api/vms":{vms:[]},
   };

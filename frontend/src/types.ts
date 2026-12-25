@@ -22,18 +22,30 @@ export type UnassignedDevices = {
   devices: Array<{path:string;model:string;vendor:string;size:string;interfaceType:string;health:string}>;
 };
 
-export type Overview = {
+export type OverviewSection = {
+  state: "loading" | "ready" | "stale" | "unavailable";
+  updatedAt: number | null;
+};
+export type OverviewSections = Record<string, OverviewSection>;
+export type OverviewSnapshot = {
+  overview: Overview | null;
+  sections: OverviewSections;
+  refreshing: boolean;
+};
+
+export type Overview = Partial<{
+  sections?: OverviewSections;
   dashboard?: NativeDashboard;
   detailsState?:"loading"|"ready"|"stale"|"unavailable";
   availability?: {cpu?:boolean;memory?:boolean;notifications?:boolean;power?:boolean;accessUrls?:boolean};
   dockerSummary?: {running:number;stopped:number} | null;
   vmSummary?: {running:number;stopped:number} | null;
-  cpuPercent: number;
+  cpuPercent: number | null;
   cpuModel: string;
-  cpuCores: number;
-  cpuThreads: number;
-  cpuSpeedGhz: number;
-  memoryPercent: number;
+  cpuCores: number | null;
+  cpuThreads: number | null;
+  cpuSpeedGhz: number | null;
+  memoryPercent: number | null;
   memoryUsed: string;
   memoryTotal: string;
   memoryAvailable: string;
@@ -50,14 +62,14 @@ export type Overview = {
   uptime: string;
   serverTime: string;
   arrayState: string;
-  arrayUsagePercent: number;
+  arrayUsagePercent: number | null;
   arrayUsed: string;
   arrayFree: string;
   arrayTotal: string;
   parity: {
     status: string;
-    progress: number;
-    errors: number;
+    progress: number | null;
+    errors: number | null;
     running: boolean;
   };
   lastParityCheck: {
@@ -71,19 +83,19 @@ export type Overview = {
       name: string;
       model: string;
       status: string;
-      batteryLevel: number;
-      estimatedRuntimeSeconds: number;
+      batteryLevel: number | null;
+      estimatedRuntimeSeconds: number | null;
       batteryHealth: string;
-      inputVoltage: number;
-      outputVoltage: number;
-      loadPercentage: number;
+      inputVoltage: number | null;
+      outputVoltage: number | null;
+      loadPercentage: number | null;
     }>;
   };
   unreadNotifications: {
-    info: number;
-    warning: number;
-    alert: number;
-    total: number;
+    info: number | null;
+    warning: number | null;
+    alert: number | null;
+    total: number | null;
   };
   accessUrls: Array<{
     type: string;
@@ -99,7 +111,7 @@ export type Overview = {
     date: string;
     snippet: string;
   }>;
-};
+}>;
 
 export type ArrayData = {
   state: string;

@@ -301,7 +301,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
     try {
       await callApi(`/api/notifications/${encodeURIComponent(notificationId)}/archive`, {
         method: "POST",
-        headers: { "x-csrf-token": csrf ?? "" },
+        headers: { "x-csrf-token": csrf ?? "", ...(input.activeServerId?{"x-unraid-server-id":input.activeServerId}:{}) },
       });
 
       input.setMessage("Notification archived.");

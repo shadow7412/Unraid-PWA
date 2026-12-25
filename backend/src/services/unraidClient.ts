@@ -1,4 +1,5 @@
 import http, { type IncomingHttpHeaders } from "node:http";
+import { createHash } from "node:crypto";
 import https from "node:https";
 import { loadServer, type StoredServer } from "./secretStore.js";
 import type {
@@ -181,19 +182,52 @@ async function requestBinary(
   }
 }
 
-async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}, selectedServer?: StoredServer): Promise<T> {
+// Scope in-memory results to the actual configured connection, including key rotation.
+// Never log the raw connection configuration or fingerprint.
+export function nativeProfileFingerprint(server:StoredServer):string {
+  return createHash("sha256").update(JSON.stringify([server.id,server.baseUrl,server.apiKey,server.trustSelfSigned,server.scopes])).digest("hex");
+}
+
+type NativeLane = {tail:Promise<unknown>;reads:Map<string,Promise<unknown>>};
+const nativeLanes = new Map<string, NativeLane>();
+export async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}, selectedServer?: StoredServer): Promise<T> {
   const server = selectedServer ?? await loadServer();
-  if (!server) {
-    throw new Error("Server not configured yet.");
-  }
-  const { data } = await requestGraphql<T>(
-    server.baseUrl,
-    server.apiKey,
-    server.trustSelfSigned,
-    query,
-    variables,
-  );
-  return data;
+  if (!server) throw new Error("Server not configured yet.");
+
+  // All callers using the same profile share one native transport lane, not
+  // just one browser tab. Coalesce identical reads, never mutations.
+  const lane=nativeLanes.get(server.id)??{tail:Promise.resolve(),reads:new Map<string,Promise<unknown>>()};
+  nativeLanes.set(server.id,lane);
+  const isRead=/^\s*query\b/.test(query);
+  // A subsequent read must not reuse a pre-mutation result. The lane still
+  // serializes those already queued, without coalescing or replaying writes.
+  if(!isRead)lane.reads.clear();
+  const key=JSON.stringify([nativeProfileFingerprint(server),query,variables]);
+  const existing=isRead?lane.reads.get(key):undefined;
+  if(existing)return existing as Promise<T>;
+  const operation=query.match(/^\s*(?:query|mutation)\s+([A-Za-z_][A-Za-z_0-9]*)/)?.[1]??"anonymous";
+  const result=lane.tail.then(async()=>{
+    const started=performance.now();let outcome="ok";
+    try {
+      const {data}=await requestGraphql<T>(server.baseUrl,server.apiKey,server.trustSelfSigned,query,variables);
+      return data;
+    }catch(error){
+      outcome=isSchemaCompatibilityError(error)?"schema-incompatible":"failed";
+      throw error;
+    }finally{
+      // Code-defined operation names, including variant names, and no data,
+      // variables, credentials, hostnames or raw upstream error strings.
+      console.info("Native GraphQL",operation,Math.round(performance.now()-started)+"ms",outcome);
+    }
+  });
+  if(isRead)lane.reads.set(key,result);
+  lane.tail=result.catch(()=>undefined);
+  void result.finally(()=>{
+    if(isRead&&lane.reads.get(key)===result)lane.reads.delete(key);
+    const tail=lane.tail;
+    void tail.then(()=>{if(lane.tail===tail&&!lane.reads.size&&nativeLanes.get(server.id)===lane)nativeLanes.delete(server.id);});
+  }).catch(()=>undefined);
+  return result;
 }
 
 function readScopesFromHeaders(headers: IncomingHttpHeaders): string[] {
@@ -618,13 +652,13 @@ export async function runArrayAction(action: "start" | "stop"): Promise<void> {
   ]);
 }
 
-export async function archiveNotification(notificationId: string): Promise<void> {
+export async function archiveNotification(notificationId: string,selectedServer?:StoredServer): Promise<void> {
   await tryMutation([
     {
       query: "mutation ArchiveNotification($id: PrefixedID!) { archiveNotification(id: $id) { id } }",
       variables: { id: notificationId },
     },
-  ]);
+  ],selectedServer);
 }
 
 /** True when we only have the default/fallback scope (no real scope headers from Unraid). */
