@@ -4,6 +4,7 @@ import { BadgePill } from "../BadgePill";
 import { FrostedCard } from "../FrostedCard";
 import { SectionHeader } from "../SectionHeader";
 import { UrlValue } from "./UrlValue";
+import { SshSettingsPanel } from "./SshSettingsPanel";
 
 type SettingsDialogProps = {
   open: boolean;
@@ -14,6 +15,7 @@ type SettingsDialogProps = {
   themeMode: "dark" | "light";
   updateIntervalMs: number;
   onClose: () => void;
+  onSshSettingsChanged: () => void;
   onActivateServer: (id: string) => void;
   onStartRename: (id: string, currentName: string) => void;
   onRenameInputChange: (id: string, value: string) => void;
@@ -37,6 +39,7 @@ export function SettingsDialog({
   themeMode,
   updateIntervalMs,
   onClose,
+  onSshSettingsChanged,
   onActivateServer,
   onStartRename,
   onRenameInputChange,
@@ -140,6 +143,7 @@ export function SettingsDialog({
                   <Trash2 size={14} /> Remove
                 </button>
               </div>
+              <SshSettingsPanel server={server} onChanged={onSshSettingsChanged}/>
               {renameInput[server.id] !== undefined && (
                 <div className="actions">
                   <input

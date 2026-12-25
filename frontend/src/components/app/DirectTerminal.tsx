@@ -1,0 +1,145 @@
+import { Terminal as TerminalIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { ServerRecord } from "../../types";
+import { containerDigest, terminalAvailability, terminalSocketUrl, verifyTerminalTarget, type TerminalTarget } from "../../lib/directTerminal";
+
+export function DirectTerminal({ server, target, enabled }: {
+  server: ServerRecord | null;
+  target: TerminalTarget;
+  enabled: boolean;
+}) {
+  const [available, setAvailable] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [opening, setOpening] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [message, setMessage] = useState("");
+  const [shell, setShell] = useState<"sh" | "bash">("sh");
+  const [socketUrl, setSocketUrl] = useState<string | null>(null);
+  const terminalRef = useRef<HTMLDivElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  const container = target.type === "container" ? target.container : null;
+  const valid = !container || (container.status === "running" && !!containerDigest(container.id));
+  const scope = server?.id + "|" + server?.baseUrl + "|" + container?.id + "|" + container?.name + "|" + container?.status;
+  const latest = useRef({scope, enabled});
+  latest.current = {scope, enabled};
+
+  useEffect(() => {
+    const controller = new AbortController();
+    pending.current?.abort();
+    setSocketUrl(null);
+    setConnected(false);
+    setOpening(false);
+    setMessage("");
+    setAvailable(false);
+    if (!server || !enabled || !valid) { setChecking(false); return; }
+    setChecking(true);
+    terminalAvailability(server, controller.signal).then(result => {
+      if (!controller.signal.aborted) setAvailable(result[target.type]);
+    }).catch(() => {}).finally(() => {
+      if (!controller.signal.aborted) setChecking(false);
+    });
+    return () => { controller.abort(); pending.current?.abort(); };
+  }, [scope, enabled, valid, target.type]);
+
+  async function open() {
+    if (!server || !enabled || !valid || !available || opening || pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setOpening(true);
+    setMessage("");
+    try {
+      await verifyTerminalTarget(server, target, controller.signal);
+      const current = await terminalAvailability(server, controller.signal);
+      if (!current[target.type]) throw new Error("Terminal permission changed");
+      if (!controller.signal.aborted && latest.current.scope === scope && latest.current.enabled) {
+        setSocketUrl(terminalSocketUrl(server, target, shell));
+      }
+    } catch {
+      if (!controller.signal.aborted) setMessage("Cannot open terminal. Check your session, server, or container state.");
+    } finally {
+      if (pending.current === controller) pending.current = null;
+      if (!controller.signal.aborted) setOpening(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!socketUrl || !terminalRef.current) return;
+    let disposed = false;
+    let clean = () => {};
+    setConnected(false);
+    setMessage("Connecting…");
+    // Terminal emulator is only loaded when requested; other tabs stay light.
+    void Promise.all([
+      import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css"),
+    ]).then(([{Terminal}, {FitAddon}]) => {
+      if (disposed || !terminalRef.current) return;
+      const terminal = new Terminal({fontSize: 13, theme: {background: "#08080d", foreground: "#f5f3ff"}, convertEol: false});
+      const fit = new FitAddon();
+      terminal.loadAddon(fit);
+      terminal.open(terminalRef.current);
+      fit.fit();
+      const ws = new WebSocket(socketUrl);
+      ws.binaryType = "arraybuffer";
+      let ready = false;
+      const resize = () => {
+        fit.fit();
+        if (ready && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type:"resize",rows:terminal.rows,cols:terminal.cols}));
+      };
+      const observer = new ResizeObserver(resize);
+      observer.observe(terminalRef.current);
+      const write = (data: Uint8Array) => {
+        if (!ready || ws.readyState !== WebSocket.OPEN) return;
+        // The wire protocol limits individual frames, not total input.
+        for (let offset = 0; offset < data.length; offset += 16384) ws.send(data.slice(offset, offset + 16384));
+      };
+      const input = terminal.onData(value => write(new TextEncoder().encode(value)));
+      const binary = terminal.onBinary(value => write(Uint8Array.from(value, ch=>ch.charCodeAt(0))));
+      ws.onmessage = event => {
+        if (disposed) return;
+        if (typeof event.data === "string") {
+          try {
+            if (JSON.parse(event.data).type === "ready") {
+              ready = true;
+              setConnected(true);
+              setMessage("");
+              resize();
+              terminal.focus();
+            }
+          } catch { ws.close(); }
+        } else terminal.write(new Uint8Array(event.data as ArrayBuffer));
+      };
+      ws.onerror = () => { if (!disposed) setMessage("Terminal connection failed."); };
+      ws.onclose = event => {
+        if (!disposed) {
+          ready = false;
+          setConnected(false);
+          setMessage(event.reason || "Terminal disconnected.");
+        }
+      };
+      clean = () => {
+        ready = false;
+        observer.disconnect(); input.dispose(); binary.dispose();
+        ws.close(); terminal.dispose();
+      };
+    }).catch(() => { if (!disposed) setMessage("Could not load the terminal."); });
+    return () => { disposed = true; clean(); };
+  }, [socketUrl]);
+
+  return <section className="native-terminal-handoff direct-terminal">
+    <h3><TerminalIcon size={18} aria-hidden="true"/>{container ? "Container console" : "Host terminal"}</h3>
+    <p>{container ? <>Run an interactive shell inside <strong>{container.name}</strong>.</> : "Open a privileged host shell."}</p>
+    {!enabled && <small role="status">Unavailable while offline or read-only.</small>}
+    {!valid && <small role="status">Console requires a running container and its full ID.</small>}
+    {enabled && valid && checking && <small role="status">Checking terminal access…</small>}
+    {enabled && valid && !checking && !available && <small role="status">Terminal service not configured for this server or access denied.</small>}
+    {container && !socketUrl && <label>Shell <select value={shell} onChange={e=>setShell(e.target.value==="bash"?"bash":"sh")}><option>sh</option><option>bash</option></select></label>}
+    {!socketUrl ?
+      <button className="native-terminal-button" type="button" disabled={!available || !enabled || !valid || opening} onClick={() => void open()}>{opening?"Verifying…":container?"Open console":"Open shell"}</button> :
+      <>
+        <div ref={terminalRef} className="direct-terminal-screen" aria-label="Interactive terminal"/>
+        <button type="button" onClick={() => setSocketUrl(null)}>{connected ? "Disconnect" : "Close terminal"}</button>
+      </>
+    }
+    {message && <p role={message==="Connecting…"?"status":"alert"}>{message}</p>}
+  </section>;
+}

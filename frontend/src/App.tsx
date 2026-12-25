@@ -1,3 +1,5 @@
+import {useEffect, useState} from "react";
+import {terminalAvailability, type TerminalAvailability} from "./lib/directTerminal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { FrostedCard } from "./components/FrostedCard";
 import { SectionHeader } from "./components/SectionHeader";
@@ -8,7 +10,7 @@ import { AppTabBar } from "./components/app/AppTabBar";
 import { ArrayTab } from "./components/app/ArrayTab";
 import { DockerDetailsDialog } from "./components/app/DockerDetailsDialog";
 import { DockerTab } from "./components/app/DockerTab";
-import { NativeTerminalHandoff } from "./components/app/NativeTerminalHandoff";
+import { DirectTerminal } from "./components/app/DirectTerminal";
 import { OverviewTab } from "./components/app/OverviewTab";
 import { SettingsDialog } from "./components/app/SettingsDialog";
 import { SetupForm } from "./components/app/SetupForm";
@@ -19,6 +21,23 @@ import { useUnraidAppController } from "./hooks/useUnraidAppController";
 
 export default function App() {
   const app = useUnraidAppController();
+  const [terminalAccess,setTerminalAccess]=useState<{serverId:string;access:TerminalAvailability}|null>(null);
+  const [terminalRefresh,setTerminalRefresh]=useState(0);
+  const activeServer=app.activeServer;
+  const terminalConfig=terminalAccess?.serverId===activeServer?.id?terminalAccess?.access:undefined;
+  const hostTerminalVisible=terminalConfig?.host===true;
+  const consoleVisible=terminalConfig?.container===true;
+  useEffect(()=>{
+    const controller=new AbortController();
+    if(!activeServer||!app.setupDone||app.offline){setTerminalAccess(null);return;}
+    terminalAvailability(activeServer,controller.signal).then(access=>{
+      if(!controller.signal.aborted)setTerminalAccess({serverId:activeServer.id,access});
+    }).catch(()=>{if(!controller.signal.aborted)setTerminalAccess(null);});
+    return ()=>controller.abort();
+  },[activeServer?.id,activeServer?.baseUrl,app.setupDone,app.offline,terminalRefresh,app.settingsOpen]);
+  useEffect(()=>{
+    if(app.tab==="terminal"&&!hostTerminalVisible)app.setTab("overview");
+  },[app.tab,hostTerminalVisible]);
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
@@ -103,9 +122,9 @@ export default function App() {
 
         {app.setupDone && app.tab === "shares" && <SharesTab shares={app.sharesData?.shares ?? []} />}
 
-        {app.setupDone && app.tab === "terminal" && (
+        {app.setupDone && hostTerminalVisible && app.tab === "terminal" && (
           <FrostedCard>
-            <NativeTerminalHandoff key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
+            <DirectTerminal key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
               enabled={app.configurationKnown && !app.offline && app.canWriteControls && !app.addServerOpen}/>
           </FrostedCard>
         )}
@@ -127,6 +146,7 @@ export default function App() {
             container={selectedDocker}
             activeServerBaseUrl={app.activeServer?.baseUrl}
             nativeServer={app.activeServer}
+            consoleVisible={consoleVisible}
             nativeConsoleEnabled={!app.offline && app.canWriteControls && app.docker?.serverId === app.activeServerId}
             canWriteControls={app.canWriteControls}
             onClose={() => app.setDockerInfoOpenId(null)}
@@ -166,6 +186,7 @@ export default function App() {
           themeMode={app.themeMode}
           updateIntervalMs={app.updateIntervalMs}
           onClose={() => app.setSettingsOpen(false)}
+          onSshSettingsChanged={()=>setTerminalRefresh(n=>n+1)}
           onActivateServer={(id) => {
             void app.activateServer(id);
           }}
@@ -209,7 +230,7 @@ export default function App() {
           onUpdateIntervalChange={app.setUpdateIntervalMs}
         />
 
-        {app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} />}
+        {app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}

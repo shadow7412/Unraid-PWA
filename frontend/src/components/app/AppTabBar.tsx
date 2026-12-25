@@ -21,13 +21,14 @@ const TABS: Array<{ id: Tab; icon: LucideIcon }> = [
 
 type AppTabBarProps = {
   tab: Tab;
+  terminalVisible: boolean;
   onChange: (tab: Tab) => void;
 };
 
-export function AppTabBar({ tab, onChange }: AppTabBarProps) {
+export function AppTabBar({ tab, onChange,terminalVisible }: AppTabBarProps) {
   return (
     <nav className="tabbar">
-      {TABS.map((item) => (
+      {TABS.filter(item=>item.id!=="terminal"||terminalVisible).map((item) => (
         <button key={item.id} className={tab === item.id ? "active" : ""} onClick={() => onChange(item.id)}>
           <span className="tab-icon">
             <item.icon size={16} />

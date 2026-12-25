@@ -15,11 +15,11 @@ export default defineConfig({
         skipWaiting: true,
         navigateFallback: "/index.html",
         runtimeCaching: [
-          // Never serve a cached authentication or identity check for a shell handoff.
+          // Never serve a cached authentication or identity check for a terminal connection.
           {
             urlPattern: ({ sameOrigin, request, url }) => sameOrigin && request.method === "GET" &&
               (url.pathname === "/api/servers/status" || url.pathname === "/api/docker") &&
-              url.searchParams.get("nativeHandoff") === "1",
+              url.searchParams.get("terminalCheck") === "1",
             handler: "NetworkOnly",
           },
           {
