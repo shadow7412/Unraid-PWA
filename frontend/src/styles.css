@@ -1216,3 +1216,16 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .docker-list .docker-image { display: flex; min-width: 0; }
 .docker-image-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .docker-image-digest { flex-shrink: 0; white-space: nowrap; }
+
+.native-terminal-handoff { display: grid; gap: 0.65rem; margin-top: 0.65rem; min-width: 0; }
+.native-terminal-handoff h3 { display: flex; align-items: center; gap: 0.45rem; margin: 0; }
+.native-terminal-handoff p { margin: 0; overflow-wrap: anywhere; }
+.native-terminal-handoff small { overflow-wrap: anywhere; }
+.native-terminal-button { display: flex; gap: 0.4rem; justify-content: center; align-items: center; white-space: normal; }
+.native-terminal-button svg { flex-shrink: 0; }
+.docker-dialog .native-terminal-handoff { border-top: 1px solid #ffffff26; padding-top: 0.75rem; }
+.tabbar { max-width: calc(100vw - 1.1rem); }
+.tabbar button { min-width: 0; flex: 1; }
+@media (max-width: 420px) {
+  .tabbar .tab-label { font-size: 0.62rem; }
+}

@@ -9,6 +9,7 @@ const TAB_LABELS: Record<string, string> = {
   shares: "Shares",
   docker: "Docker",
   vms: "VM",
+  terminal: "Terminal",
 };
 
 type AppHeaderProps = {

@@ -1,4 +1,4 @@
-export type Tab = "overview" | "array" | "shares" | "docker" | "vms";
+export type Tab = "overview" | "array" | "shares" | "docker" | "vms" | "terminal";
 
 export type Overview = {
   cpuPercent: number;

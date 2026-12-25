@@ -8,6 +8,7 @@ import { AppTabBar } from "./components/app/AppTabBar";
 import { ArrayTab } from "./components/app/ArrayTab";
 import { DockerDetailsDialog } from "./components/app/DockerDetailsDialog";
 import { DockerTab } from "./components/app/DockerTab";
+import { NativeTerminalHandoff } from "./components/app/NativeTerminalHandoff";
 import { OverviewTab } from "./components/app/OverviewTab";
 import { SettingsDialog } from "./components/app/SettingsDialog";
 import { SetupForm } from "./components/app/SetupForm";
@@ -102,6 +103,13 @@ export default function App() {
 
         {app.setupDone && app.tab === "shares" && <SharesTab shares={app.sharesData?.shares ?? []} />}
 
+        {app.setupDone && app.tab === "terminal" && (
+          <FrostedCard>
+            <NativeTerminalHandoff key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
+              enabled={app.configurationKnown && !app.offline && app.canWriteControls && !app.addServerOpen}/>
+          </FrostedCard>
+        )}
+
         {app.setupDone && app.tab === "docker" && (
           <DockerTab
             key={app.activeServerId ?? "default"}
@@ -118,6 +126,8 @@ export default function App() {
           <DockerDetailsDialog
             container={selectedDocker}
             activeServerBaseUrl={app.activeServer?.baseUrl}
+            nativeServer={app.activeServer}
+            nativeConsoleEnabled={!app.offline && app.canWriteControls && app.docker?.serverId === app.activeServerId}
             canWriteControls={app.canWriteControls}
             onClose={() => app.setDockerInfoOpenId(null)}
             onRequestAction={(action) =>
