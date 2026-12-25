@@ -1,5 +1,6 @@
 import { ExternalLink, Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import {usePwaReloadBlock} from "../../lib/pwaUpdates";
 import { disableTerminalCorrections, terminalModifiedInput, type TerminalModifiers } from "../../lib/terminalInput";
 import {containerToolUrl,ordinaryClick,type Shell} from "../../lib/containerTool";
 import type { ServerRecord } from "../../types";
@@ -19,6 +20,7 @@ export function DirectTerminal({ server, target, enabled, standalone=false, init
   const [message, setMessage] = useState("");
   const [shell, setShell] = useState<Shell>("sh");
   const [socketUrl, setSocketUrl] = useState<string | null>(null);
+  usePwaReloadBlock(opening||socketUrl!==null);
   const terminalRef = useRef<HTMLDivElement>(null);
   const [modifiers, setModifiers] = useState<TerminalModifiers>({ctrl:false,alt:false});
   const modifierRef = useRef(modifiers);

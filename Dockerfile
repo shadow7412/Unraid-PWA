@@ -10,6 +10,8 @@ COPY frontend/index.html ./index.html
 COPY frontend/public ./public
 COPY frontend/src ./src
 COPY scripts /scripts
+ARG BUILD_REVISION=unknown
+ENV VITE_BUILD_REVISION=$BUILD_REVISION
 RUN npm run build
 
 FROM node:22-alpine AS backend-build
