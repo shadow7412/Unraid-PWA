@@ -119,6 +119,9 @@ export default function App() {
         {app.setupDone && app.tab === "overview" && app.overview && !app.isLoading && (
           <OverviewTab
             overview={app.overview}
+            docker={app.docker}
+            vms={app.vmsData}
+            onNavigate={app.setTab}
             canWriteControls={app.canWriteControls}
             archivingNotificationId={app.archivingNotificationId}
             onArchiveNotification={(notificationId) => {
@@ -130,6 +133,7 @@ export default function App() {
         {app.setupDone && app.tab === "array" && app.arrayData && (
           <ArrayTab
             arrayData={app.arrayData}
+            activeServerId={app.activeServerId}
             canWriteControls={app.canWriteControls}
             onRequestArrayAction={(action) => app.setPendingAction({ target: "array", action })}
           />

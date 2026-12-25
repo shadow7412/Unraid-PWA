@@ -7,9 +7,11 @@ import type {
   OverviewResponse,
   SharesResponse,
   VmsResponse,
+  UnassignedDevices,
 } from "../types/api.js";
 import { mapArray, mapDocker, mapOverview, mapVms } from "./mappers.js";
 import { withLegacyFolderView } from "./legacyFolderView.js";
+import { mapNativeDashboard,readDiskLocation,readUnassignedDevices,mapUnassigned } from "./nativeDashboard.js";
 
 type GqlPayload<T> = { data?: T; errors?: Array<{ message: string }> };
 type RawResponse = { statusCode: number; headers: IncomingHttpHeaders; body: Buffer };
@@ -293,28 +295,38 @@ export async function resolveServerName(
 }
 
 export async function fetchOverview(): Promise<OverviewResponse> {
+  const server = await loadServer();
+  if (!server) throw new Error("Server not configured yet.");
+  const identityRequest = gqlRequest<{me?: unknown}>("query DashboardIdentity { me { name } }",{},server).catch(()=>null);
+  const dashboardRequest = gqlRequest<{info?: unknown}>(
+    "query NativeDashboard { info { display { case { base64 } } system { manufacturer model version } os { arch uefi } baseboard { version memSlots memMax } cpu { socket speedmin speedmax packages { totalPower temp } } primaryNetwork { name } networkInterfaces { name description speed duplex mtu internal virtual operstate ipv4Addresses { address } } devices { gpu { id type vendorname productid } } } }", {}, server,
+  ).catch(() => null);
+  const diskLocationRequest = readDiskLocation(server.id);
   let core: unknown;
   try {
     core = await gqlRequest<unknown>(
-      "query OverviewCore { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } metrics { cpu { percentTotal } memory { percentTotal used total free available buffcache } } array { state capacity { kilobytes { used free total } } parityCheckStatus { date duration speed status progress errors running } } }",
+      "query OverviewCore { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } metrics { cpu { percentTotal cpus { percentTotal } } memory { percentTotal used total free available buffcache } } array { state capacity { kilobytes { used free total } } parityCheckStatus { date duration speed status progress errors running } } }", {}, server,
     );
   } catch {
-    core = await gqlRequest<unknown>(
-      "query OverviewCoreFallback { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro kernel hostname uptime } } metrics { cpu { percentTotal } memory { percentTotal used total free } } array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } } }",
+    try {
+      core = await gqlRequest<unknown>(
+        "query OverviewCoreCompatible { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } metrics { cpu { percentTotal } memory { percentTotal used total free available buffcache } } array { state capacity { kilobytes { used free total } } parityCheckStatus { date duration speed status progress errors running } } }",{},server,
+      );
+    } catch {
+      core = await gqlRequest<unknown>(
+      "query OverviewCoreFallback { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro kernel hostname uptime } } metrics { cpu { percentTotal } memory { percentTotal used total free } } array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } } }", {}, server,
     );
+    }
   }
 
-  const notificationsOverview = await gqlRequest<unknown>(
-    "query OverviewNotificationsOverview { notifications { overview { unread { info warning alert total } } } }",
-  ).catch(() => null);
-
-  const notificationsList = await gqlRequest<unknown>(
-    "query OverviewNotificationsList { notifications { warningsAndAlerts { id title importance timestamp description } } }",
-  ).catch(() => null);
-
-  const notificationsListFallback = await gqlRequest<unknown>(
-    "query OverviewNotificationsListFallback { notifications { list(filter: { type: UNREAD, offset: 0, limit: 25 }) { id title importance timestamp description } } }",
-  ).catch(() => null);
+  const optional = (query: string) => gqlRequest<unknown>(query, {}, server).catch(() => null);
+  const [notificationsOverview, notificationsList, network, ups] = await Promise.all([
+    optional("query OverviewNotificationsOverview { notifications { overview { unread { info warning alert total } } } }"),
+    optional("query OverviewNotificationsList { notifications { warningsAndAlerts { id title importance timestamp description } } }"),
+    optional("query OverviewNetwork { network { accessUrls { type name ipv4 ipv6 } } }"),
+    optional("query OverviewUps { upsDevices { id name model status battery { chargeLevel estimatedRuntime health } power { inputVoltage outputVoltage loadPercentage } } }"),
+  ]);
+  const notificationsListFallback = notificationsList ? null : await optional("query OverviewNotificationsListFallback { notifications { list(filter: { type: UNREAD, offset: 0, limit: 25 }) { id title importance timestamp description } } }");
 
   const notifications =
     notificationsOverview || notificationsList
@@ -333,20 +345,11 @@ export async function fetchOverview(): Promise<OverviewResponse> {
         }
       : null;
 
-  const network = await gqlRequest<unknown>(
-    "query OverviewNetwork { network { accessUrls { type name ipv4 ipv6 } } }",
-  ).catch(() => null);
-
-  const ups = await gqlRequest<unknown>(
-    "query OverviewUps { upsDevices { id name model status battery { chargeLevel estimatedRuntime health } power { inputVoltage outputVoltage loadPercentage } } }",
-  ).catch(() => null);
-
-  return mapOverview({
-    core,
-    notifications,
-    network,
-    ups,
-  });
+  const [extras, locations, identity] = await Promise.all([dashboardRequest, diskLocationRequest, identityRequest]);
+  return {
+    ...mapOverview({ core, notifications, network, ups }),
+    dashboard: mapNativeDashboard(core, {...extras,...identity}, locations),
+  };
 }
 
 export async function fetchArray(): Promise<ArrayResponse> {
@@ -361,6 +364,17 @@ export async function fetchArray(): Promise<ArrayResponse> {
     );
   }
   return mapArray(data);
+}
+
+export async function fetchUnassigned(expectedServerId: string): Promise<UnassignedDevices> {
+  const server=await loadServer();
+  if (!server || server.id !== expectedServerId) throw new Error("Active server changed; reopen Storage.");
+  const plugin=await readUnassignedDevices(server.id);
+  const query=plugin!==null
+    ? "query UnassignedDeviceInventory { disks { device name vendor size interfaceType smartStatus } }"
+    : "query UnassignedAssignableDisks { assignableDisks { device name vendor size interfaceType smartStatus } }";
+  const data=await gqlRequest<unknown>(query,{},server).catch(()=>null);
+  return mapUnassigned(server.id,data,plugin);
 }
 
 export async function fetchDocker(): Promise<DockerResponse> {

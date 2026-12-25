@@ -507,6 +507,8 @@ export function mapArray(data: unknown): ArrayResponse {
       const role = isParity ? "parity" : isPool ? "pool" : "array";
       return {
         id: toStringValue(item.id),
+        name: toStringValue(item.name, ""),
+        device: toStringValue(item.device, ""),
         role,
         diskType,
         isParity,

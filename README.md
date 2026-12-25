@@ -181,3 +181,28 @@ plugin config is modified; existing container actions retain their usual
 permissions and confirmations. If the host replaces the mounted file instead
 of editing its contents in place, remount the updated file when needed.
 No host access is required unless the operator opts in.
+
+### Native dashboard plugin inventory
+
+The dashboard uses native GraphQL hardware, processor, array, network, power
+and GPU inventory where available. Expanded processor details are collapsed
+initially. GPU utilisation and a full user inventory are not supplied by the
+native API; the UI distinguishes unsupported data from a reported empty list.
+
+Optionally mount these existing plugin metadata sources read-only. Configure
+them for **one explicit server profile** only:
+
+- `UNRAID_BFF_NATIVE_METADATA_SERVER_ID`: the selected server's existing profile ID.
+- `UNRAID_BFF_DISK_LOCATION_DIR`: mounted Disk Location metadata directory
+  containing `locations.json`, `groups.json` and `devices.json`.
+- `UNRAID_BFF_UNASSIGNED_DEVICES_FILE`: mounted Unassigned Devices runtime
+  INI file. Only whole-disk paths and model names are read into the UI;
+  native inventory supplements capacity/interface/SMART where available.
+  Without this source the Storage page shows native assignable disks instead.
+
+The Disk Location card appears only when the corresponding plugin metadata
+is available. Unassigned inventory is fetched on entering Storage, separate
+from dashboard polls; mount status and filesystem usage are not invented.
+These read-only sources do not grant any plugin administrative access.
+If a mounted file is atomically replaced, remount its current inode or use
+a read-only directory mount as appropriate.

@@ -6,14 +6,16 @@ import { FrostedCard } from "../FrostedCard";
 import { IconRow } from "../IconRow";
 import { ProgressBar } from "../ProgressBar";
 import { SectionHeader } from "../SectionHeader";
+import { UnassignedDevices } from "./UnassignedDevices";
 
 type ArrayTabProps = {
   arrayData: ArrayData;
   canWriteControls: boolean;
+  activeServerId: string | null;
   onRequestArrayAction: (action: ArrayAction) => void;
 };
 
-export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: ArrayTabProps) {
+export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction, activeServerId }: ArrayTabProps) {
   const isZeroLikeValue = (value: string): boolean => {
     const normalized = value.trim().toLowerCase();
     return normalized === "0 b" || normalized === "0.0 b" || normalized === "-" || normalized === "0";
@@ -73,6 +75,29 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
 
   return (
     <div className="array-page-grid">
+      <details className="card storage-section" open>
+        <summary><strong>Array</strong><BadgePill value={parityDisks.length+arrayDisks.length}/></summary>
+        <div className="storage-array-inner">
+      <FrostedCard>
+        <SectionHeader title="Parity disks" right={<BadgePill value={parityDisks.length} />} />
+        {arrayData.parity&&<div className="array-grid"><IconRow label="Check status" value={arrayData.parity.status} icon={Activity}/><IconRow label="Errors" value={String(arrayData.parity.errors)} icon={CircleX}/></div>}
+        {arrayData.parity?.running&&<ProgressBar value={arrayData.parity.progress} showPercentage/>}
+        {parityDisks.map((device, index) => (
+          <div key={device.id} className="list-item">
+            <div className="row">
+              <strong>{`Parity disk ${index + 1}`}</strong>
+              <BadgePill value={device.device || device.id} />
+            </div>
+            <div className="array-grid">
+              <IconRow label="Temp" value={device.temp} icon={Thermometer} />
+              <IconRow label="Size" value={device.size} icon={LayoutGrid} />
+              <IconRow label="Errors" value={String(device.errors)} icon={Activity} />
+            </div>
+          </div>
+        ))}
+        {parityDisks.length === 0 && <small>No parity disks detected.</small>}
+      </FrostedCard>
+
       <FrostedCard className="array-overview">
         <SectionHeader title="Array Overview" right={<BadgePill value={arrayData.devices.length} />} />
         <div className="array-grid">
@@ -92,31 +117,13 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
         </div>
       </FrostedCard>
 
-      <FrostedCard>
-        <SectionHeader title="Parity disks" right={<BadgePill value={parityDisks.length} />} />
-        {parityDisks.map((device, index) => (
-          <div key={device.id} className="list-item">
-            <div className="row">
-              <strong>{`Parity disk ${index + 1}`}</strong>
-              <BadgePill value={device.id} />
-            </div>
-            <div className="array-grid">
-              <IconRow label="Temp" value={device.temp} icon={Thermometer} />
-              <IconRow label="Size" value={device.size} icon={LayoutGrid} />
-              <IconRow label="Errors" value={String(device.errors)} icon={Activity} />
-            </div>
-          </div>
-        ))}
-        {parityDisks.length === 0 && <small>No parity disks detected.</small>}
-      </FrostedCard>
-
       <FrostedCard className="array-disks">
         <SectionHeader title="Array disks" right={<BadgePill value={arrayDisks.length} />} />
         {arrayDisks.map((device, index) => (
           <div key={device.id} className="list-item">
             <div className="row">
               <strong>{`Array disk ${index + 1}`}</strong>
-              <BadgePill value={device.id} />
+              <BadgePill value={device.device || device.id} />
             </div>
             <div className="array-grid">
               <IconRow label="Temp" value={device.temp} icon={Thermometer} />
@@ -132,15 +139,19 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
         {arrayDisks.length === 0 && <small>No array disks detected.</small>}
       </FrostedCard>
 
+        </div>
+      </details>
+      <details className="card storage-section" open>
+        <summary><strong>Cache</strong><BadgePill value={poolDisks.length}/></summary>
       <FrostedCard>
-        <SectionHeader title="Pool disks" right={<BadgePill value={poolDisks.length} />} />
+        <SectionHeader title="Cache / pool disks" right={<BadgePill value={poolDisks.length} />} />
         {poolDisks.map((device, index) => {
           const isLikelyRedundantMember = redundantPoolMemberFlags[index] ?? false;
           return (
             <div key={device.id} className="list-item">
               <div className="row">
                 <strong>{`Pool disk ${index + 1}`}</strong>
-                <BadgePill value={device.id} />
+                <BadgePill value={device.device || device.id} />
               </div>
               <div className="array-grid">
                 <IconRow label="Temp" value={device.temp} icon={Thermometer} />
@@ -168,6 +179,11 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
         })}
         {poolDisks.length === 0 && <small>No pool disks detected.</small>}
       </FrostedCard>
+      </details>
+      <details className="card storage-section" open>
+        <summary><strong>Unassigned</strong></summary>
+        <UnassignedDevices serverId={activeServerId}/>
+      </details>
     </div>
   );
 }

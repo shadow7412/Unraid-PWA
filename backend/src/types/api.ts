@@ -7,7 +7,30 @@ export type SetupPayload = {
   trustSelfSigned?: boolean;
 };
 
+export type DiskLocationGroup = {
+  id: string; name: string; columns: number | null; rows: number | null;
+  trays: Array<{ tray: number; device: string; model: string; status: string }>;
+};
+
+export type NativeDashboard = {
+  caseImage: string | null;
+  system: { manufacturer: string; model: string; version: string; architecture: string; uefi: boolean | null };
+  board: { version: string; memorySlots: number | null; maximumMemory: string };
+  cpu: { socket: string; minGhz: number | null; maxGhz: number | null; logicalLoads: Array<number | null>; packagePowerW: number | null; packageTempC: number | null };
+  interfaces: Array<{ name: string; description: string; speedMbps: number | null; mtu: number | null; duplex: string; state: string; virtual: boolean; primary: boolean; ipv4: string[] }> | null;
+  gpu: Array<{id:string;vendor:string;type:string;product:string}> | null;
+  apiIdentity: string;
+  diskLocations: DiskLocationGroup[] | null;
+};
+
+export type UnassignedDevices = {
+  serverId: string;
+  source: "plugin" | "api" | "unavailable";
+  devices: Array<{path:string;model:string;vendor:string;size:string;interfaceType:string;health:string}>;
+};
+
 export type OverviewResponse = {
+  dashboard?: NativeDashboard;
   cpuPercent: number;
   cpuModel: string;
   cpuCores: number;
@@ -97,6 +120,8 @@ export type ArrayResponse = {
   };
   devices: Array<{
     id: string;
+    name?: string;
+    device?: string;
     role: string;
     diskType: "array" | "pool";
     isParity: boolean;

@@ -16,6 +16,7 @@ import {
 import {
   archiveNotification,
   fetchArray,
+  fetchUnassigned,
   fetchDocker,
   fetchDockerIcon,
   fetchOverview,
@@ -359,6 +360,14 @@ apiRouter.get("/array", async (_req, res) => {
       detail: toErrorDetail(error),
     });
   }
+});
+
+apiRouter.get("/array/unassigned", async (req,res) => {
+  const expected=req.get("x-unraid-server-id");
+  res.setHeader("Cache-Control","no-store");
+  if(!expected)return respondBadRequest(res,"Server ID required.");
+  try { res.json(await fetchUnassigned(expected)); }
+  catch(error){res.status(409).json({error:"Unable to read unassigned devices",detail:toErrorDetail(error)});}
 });
 
 apiRouter.get("/docker", async (_req, res) => {
