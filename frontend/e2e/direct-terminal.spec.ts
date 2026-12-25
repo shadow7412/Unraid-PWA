@@ -105,10 +105,23 @@ test("host opens an in-app terminal even when the API uses internal HTTP",async(
   await expect(terminal).toBeVisible();
   await expect.poll(()=>recorded.filter(x=>x.includes("/terminal-api/ws?")).length).toBe(2);
   await page.setViewportSize({width:700,height:320});
-  const wide=await terminal.boundingBox(), wideFooter=await page.locator(".tabbar").boundingBox();
-  expect(wide!.width).toBeGreaterThanOrEqual(698);
-  expect(wide!.height).toBeGreaterThan(190);
-  expect(wide!.y+wide!.height).toBeLessThanOrEqual(wideFooter!.y);
+  // The app updates its viewport height in the asynchronous visualViewport
+  // resize event. Wait for that actual update, then measure both elements
+  // together so the assertions cannot compare two different orientations.
+  await expect.poll(() => page.evaluate(() =>
+    document.documentElement.style.getPropertyValue("--terminal-viewport-height")
+  )).toBe("320px");
+  const {wide, wideFooter} = await page.evaluate(() => {
+    const rect = (selector: string) => {
+      const {x, y, width, height} = document.querySelector(selector)!.getBoundingClientRect();
+      return {x, y, width, height};
+    };
+    return {wide:rect(".direct-terminal-screen"),wideFooter:rect(".tabbar")};
+  });
+  expect(wide.width).toBeGreaterThanOrEqual(698);
+  expect(wide.height).toBeGreaterThan(190);
+  expect(wide.y+wide.height).toBeLessThanOrEqual(wideFooter.y);
+  expect(wideFooter.y+wideFooter.height).toBeLessThanOrEqual(320);
   await page.getByRole("button",{name:"Dash",exact:true}).click();
   await expect.poll(()=>recorded.filter(x=>x==="closed").length).toBe(2);
 });
