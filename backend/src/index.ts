@@ -75,7 +75,7 @@ app.get("/health", (_req, res) => {
   res.json({ ok: true, service: "unraid-pwa-bff" });
 });
 
-app.use("/api", apiRouter);
+app.use("/api", (_req,res,next)=>{res.setHeader("Cache-Control","no-store");next();}, apiRouter);
 app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
   if (req.path.startsWith("/api")) {
     res.status(500).json({
@@ -91,12 +91,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendDistPath = path.resolve(__dirname, "../public");
 
-app.use(express.static(frontendDistPath));
+app.use(express.static(frontendDistPath,{
+  setHeaders(res,filePath){
+    if(["index.html","sw.js","manifest.webmanifest"].includes(path.basename(filePath)))res.setHeader("Cache-Control","no-cache");
+  },
+}));
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api") || req.path === "/health") {
     next();
     return;
   }
+  res.setHeader("Cache-Control","no-cache");
   res.sendFile(path.join(frontendDistPath, "index.html"));
 });
 

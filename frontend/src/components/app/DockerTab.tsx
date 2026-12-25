@@ -127,8 +127,8 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
           />
         </label>
         <div className="docker-summary">
-          <IconRow label="Running" value={`${docker?.summary.running ?? 0}`} icon={Activity} />
-          <IconRow label="Stopped" value={`${docker?.summary.stopped ?? 0}`} icon={CircleX} />
+          <IconRow label="Running" value={`${docker?.summary.running ?? "—"}`} icon={Activity} />
+          <IconRow label="Stopped" value={`${docker?.summary.stopped ?? "—"}`} icon={CircleX} />
         </div>
       </FrostedCard>
       {docker?.organizerSource === "flat" && <p className="docker-search-count">No folder groups supplied by this server.</p>}

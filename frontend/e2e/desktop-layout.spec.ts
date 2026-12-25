@@ -91,6 +91,7 @@ test("native telemetry cards, collapsed cores and ordered lazy storage inventory
   expect(calls).toEqual([]);
   await page.getByRole("button",{name:"Storage",exact:true}).click();
   const sections=page.locator("details.storage-section");
+  await expect(sections).toHaveCount(3);
   expect(await sections.locator("summary strong").allTextContents()).toEqual(["Array","Cache","Unassigned"]);
   expect(await sections.evaluateAll(items=>items.every(x=>(x as HTMLDetailsElement).open))).toBeTruthy();
   await expect(sections.first().getByRole("heading").first()).toHaveText("Parity disks");

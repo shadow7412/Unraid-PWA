@@ -1,0 +1,56 @@
+import {expect,test} from "@playwright/test";
+import http from "node:http";
+import {existsSync,readFileSync} from "node:fs";
+import path from "node:path";
+
+const dist=path.resolve(process.cwd(),"dist");
+const staleHtml='<!doctype html><p>Old cached shell</p><script>const alreadyControlled=!!navigator.serviceWorker.controller; navigator.serviceWorker.register("/sw.js"); navigator.serviceWorker.addEventListener("controllerchange",()=>{if(alreadyControlled)location.reload()});</script>';
+const staleWorker=`
+self.addEventListener("install",e=>e.waitUntil(caches.open("unraid-pwa-pages").then(c=>c.put("/",new Response(${JSON.stringify(staleHtml)},{headers:{"content-type":"text/html"}}))).then(()=>self.skipWaiting())));
+self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));
+self.addEventListener("fetch",e=>{if(e.request.mode==="navigate")e.respondWith(caches.open("unraid-pwa-pages").then(c=>c.match("/")))});
+`;
+
+test("installed stale worker upgrades, serves current online HTML, discards previous private API/page caches and retains offline shell",async({page,context})=>{
+  test.skip(!existsSync(path.join(dist,"sw.js")),"production build required (CI builds before browser tests)");
+  let old=true;let navReads=0;
+  const server=http.createServer((req,res)=>{
+    const url=new URL(req.url??"/","http://fixture.test");const p=url.pathname;
+    const send=(type:string,body:string|Buffer)=>{res.setHeader("content-type",type);res.setHeader("cache-control","no-store");res.end(body);};
+    if(old&&p==="/sw.js"){send("text/javascript",staleWorker);return;}
+    if(old&&p==="/"){send("text/html",staleHtml);return;}
+    if(p.startsWith("/api/")){
+      send("application/json",JSON.stringify(p==="/api/servers/status"?{configured:false}:{}));return;
+    }
+    if(p==="/"||p==="/container-tool"){navReads++;send("text/html",readFileSync(path.join(dist,"index.html")));return;}
+    if(p.startsWith("/assets/")||["/index.html","/sw.js","/clear-old-runtime-cache.js","/manifest.webmanifest","/icon.svg","/icon-192.png","/icon-512.png","/apple-touch-icon-180x180.png"].includes(p)||/^\/workbox-[-a-zA-Z0-9]+\.js$/.test(p)){
+      const file=path.join(dist,p);
+      if(existsSync(file)){send(p.endsWith(".html")?"text/html":p.endsWith(".js")?"text/javascript":p.endsWith(".css")?"text/css":p.endsWith(".png")?"image/png":"application/octet-stream",readFileSync(file));return;}
+    }
+    res.statusCode=404;res.end();
+  });
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const origin="http://127.0.0.1:"+(server.address() as import("node:net").AddressInfo).port;
+  try{
+    await page.goto(origin);
+    await expect(page.getByText("Old cached shell")).toBeVisible();
+    await expect.poll(()=>page.evaluate(()=>!!navigator.serviceWorker.controller).catch(()=>false)).toBe(true);
+    await page.reload();
+    await expect(page.getByText("Old cached shell")).toBeVisible();
+    await page.evaluate(async()=>{const c=await caches.open("unraid-pwa-data");await c.put("/api/servers/status",new Response('{"configured":true}'));});
+    old=false;
+    await page.evaluate(async()=>{await (await navigator.serviceWorker.getRegistration())?.update();}).catch(()=>{});
+    await expect(page.getByText("First run setup")).toBeVisible({timeout:15000});
+    await expect.poll(()=>page.evaluate(async()=>!(await caches.keys()).includes("unraid-pwa-data")&&!(await caches.keys()).includes("unraid-pwa-pages"))).toBe(true);
+    const prior=navReads;await page.reload();
+    await expect(page.getByText("First run setup")).toBeVisible();
+    expect(navReads).toBeGreaterThan(prior);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByText("Could not check server configuration. Retrying automatically.")).toBeVisible();
+    await context.setOffline(false);
+  }finally{
+    await context.setOffline(false);await page.goto("about:blank").catch(()=>{});
+    await new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();});
+  }
+});

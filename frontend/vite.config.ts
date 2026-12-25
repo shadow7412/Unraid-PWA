@@ -13,47 +13,24 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/terminal-api\//, /^\/api\/docker\/[^/]+\/logs$/],
+        // The precache navigation fallback previously won even online and
+        // could keep an installed client on an obsolete HTML entry point.
+        // Fetch the HTML from the server; cached shell is for network failure only.
+        navigateFallback: null,
+        directoryIndex: null, // do not implicitly precache-match a navigation to "/"
+        importScripts: ["clear-old-runtime-cache.js"],
         runtimeCaching: [
           {
-            // Terminal authorization and settings must not use the app shell or offline cache.
-            urlPattern: ({ sameOrigin, url }) => sameOrigin && (url.pathname.startsWith("/terminal-api/") || /^\/api\/docker\/[^/]+\/logs$/.test(url.pathname)),
-            handler: "NetworkOnly",
-          },
-          // Never serve a cached authentication or identity check for a terminal connection.
-          {
-            urlPattern: ({ sameOrigin, request, url }) => sameOrigin && request.method === "GET" &&
-              (url.pathname === "/api/servers/status" || url.pathname === "/api/docker") &&
-              url.searchParams.get("terminalCheck") === "1",
+            urlPattern: ({ sameOrigin, url }) => sameOrigin &&
+              (url.pathname.startsWith("/terminal-api/") || url.pathname.startsWith("/api/")),
             handler: "NetworkOnly",
           },
           {
             urlPattern: ({ request, sameOrigin, url }) =>
-              sameOrigin && request.method === "GET" && url.pathname.startsWith("/api/"),
-            handler: "NetworkFirst",
+              sameOrigin && request.mode === "navigate" && (url.pathname === "/" || url.pathname === "/container-tool"),
+            handler: "NetworkOnly",
             options: {
-              cacheName: "unraid-pwa-data",
-              networkTimeoutSeconds: 8,
-              cacheableResponse: {
-                statuses: [200],
-              },
-              expiration: {
-                maxEntries: 80,
-                maxAgeSeconds: 2 * 60,
-              },
-            },
-          },
-          {
-            urlPattern: ({ request, sameOrigin }) =>
-              sameOrigin && request.mode === "navigate",
-            handler: "NetworkFirst",
-            options: {
-              cacheName: "unraid-pwa-pages",
-              networkTimeoutSeconds: 5,
-              cacheableResponse: {
-                statuses: [200],
-              },
+              precacheFallback: {fallbackURL:"/index.html"},
             },
           },
           {
