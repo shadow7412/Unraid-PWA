@@ -456,12 +456,18 @@ apiRouter.post(
       return;
     }
     const containerId = parsedId.value;
+    const expected = req.get("x-unraid-server-id");
+    const expectedServerId = expected === undefined ? undefined : parseServerId(expected);
+    if (expectedServerId && !expectedServerId.ok) {
+      respondBadRequest(res, expectedServerId.error);
+      return;
+    }
 
     try {
       await runAuditedAction({
         action,
         target: containerId,
-        run: () => runContainerAction(containerId, action),
+        run: () => runContainerAction(containerId, action, expectedServerId?.value),
       });
       res.json({ ok: true });
     } catch (error) {

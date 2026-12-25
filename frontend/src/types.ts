@@ -104,8 +104,14 @@ export type ArrayData = {
   }>;
 };
 
+export type DockerOrganizerNode =
+  | { type: "folder"; id: string; name: string; children: DockerOrganizerNode[] }
+  | { type: "container"; containerId: string };
+
 export type DockerData = {
+  serverId?: string;
   summary: { running: number; stopped: number };
+  organizer?: DockerOrganizerNode[] | null;
   containers: Array<{
     id: string;
     name: string;
@@ -115,7 +121,7 @@ export type DockerData = {
     endpoint: string;
     ports: string;
     createdAt: string;
-    autoStart: boolean;
+    autoStart: boolean | null;
     stateLabel: string;
     status: "running" | "stopped" | "unknown";
   }>;

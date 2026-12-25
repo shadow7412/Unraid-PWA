@@ -1,6 +1,6 @@
 import http, { type IncomingHttpHeaders } from "node:http";
 import https from "node:https";
-import { loadServer } from "./secretStore.js";
+import { loadServer, type StoredServer } from "./secretStore.js";
 import type {
   ArrayResponse,
   DockerResponse,
@@ -178,8 +178,8 @@ async function requestBinary(
   }
 }
 
-async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
-  const server = await loadServer();
+async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}, selectedServer?: StoredServer): Promise<T> {
+  const server = selectedServer ?? await loadServer();
   if (!server) {
     throw new Error("Server not configured yet.");
   }
@@ -363,6 +363,13 @@ export async function fetchArray(): Promise<ArrayResponse> {
 }
 
 export async function fetchDocker(): Promise<DockerResponse> {
+  const server = await loadServer();
+  if (!server) throw new Error("Server not configured yet.");
+  // This query is intentionally independent: older Unraid versions or an
+  // organizer permission error must not invalidate the ordinary Docker list.
+  const organizer = gqlRequest<{ docker?: { organizer?: unknown } }>(
+    "query DockerOrganizer { docker { organizer { views { id rootId flatEntries { id type name parentId position meta { id names } } } } } }", {}, server,
+  ).then((data) => data.docker?.organizer).catch(() => null);
   const queries = [
     "query Docker { docker { containers { id names image iconUrl webUiUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
     "query Docker { docker { containers { id names image iconUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
@@ -372,8 +379,8 @@ export async function fetchDocker(): Promise<DockerResponse> {
   let lastError: unknown = null;
   for (const query of queries) {
     try {
-      const data = await gqlRequest<unknown>(query);
-      return mapDocker(data);
+      const data = await gqlRequest<unknown>(query, {}, server);
+      return { ...mapDocker(data, await organizer), serverId: server.id };
     } catch (error) {
       lastError = error;
     }
@@ -427,11 +434,12 @@ export async function fetchShares(): Promise<SharesResponse> {
 
 async function tryMutation(
   mutationCandidates: Array<{ query: string; variables: Record<string, unknown> }>,
+  selectedServer?: StoredServer,
 ): Promise<void> {
   const failures: string[] = [];
   for (const candidate of mutationCandidates) {
     try {
-      await gqlRequest<unknown>(candidate.query, candidate.variables);
+      await gqlRequest<unknown>(candidate.query, candidate.variables, selectedServer);
       return;
     } catch (error) {
       failures.push(error instanceof Error ? error.message : "Unknown mutation failure");
@@ -443,24 +451,41 @@ async function tryMutation(
 export async function runContainerAction(
   containerId: string,
   action: "start" | "stop" | "restart",
+  expectedServerId?: string,
 ): Promise<void> {
+  // Bind folder requests to the server named in their confirmation. A change
+  // in the global active server must never retarget a queued write.
+  const server = expectedServerId ? await loadServer() : undefined;
+  if (expectedServerId && (!server || server.id !== expectedServerId)) {
+    throw new Error("Active server changed; reopen the folder confirmation.");
+  }
+  if (server && !hasWriteScopes(server.scopes)) throw new Error("Server is read-only.");
   if (action === "restart") {
     await tryMutation([
       {
         query: "mutation DockerStop($id: PrefixedID!) { docker { stop(id: $id) { id } } }",
         variables: { id: containerId },
       },
-    ]);
+    ], server ?? undefined);
     await tryMutation([
       {
         query: "mutation DockerStart($id: PrefixedID!) { docker { start(id: $id) { id } } }",
         variables: { id: containerId },
       },
-    ]);
+    ], server ?? undefined);
     return;
   }
 
   const dockerMutation = action === "start" ? "start" : "stop";
+  if (server) {
+    // Folders are only exposed by the modern organizer. Use its modern
+    // mutation once: an ambiguous timeout must not trigger legacy retries.
+    await gqlRequest<unknown>(
+      `mutation DockerAction($id: PrefixedID!) { docker { ${dockerMutation}(id: $id) { id } } }`,
+      { id: containerId }, server,
+    );
+    return;
+  }
   await tryMutation([
     {
       query: `mutation DockerAction($id: PrefixedID!) { docker { ${dockerMutation}(id: $id) { id } } }`,
@@ -474,7 +499,7 @@ export async function runContainerAction(
       query: "mutation DockerLegacyAction($id: String!, $action: String!) { dockerAction(id: $id, action: $action) { __typename } }",
       variables: { id: containerId, action },
     },
-  ]);
+  ], server ?? undefined);
 }
 
 export async function runVmAction(

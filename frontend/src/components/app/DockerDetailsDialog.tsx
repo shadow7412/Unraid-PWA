@@ -52,7 +52,7 @@ export function DockerDetailsDialog({
             />
             <div className="docker-dialog-title">
               <h3>{container.name}</h3>
-              <small className="docker-dialog-image dialog-meta">{container.image}</small>
+              <small className="docker-dialog-image dialog-meta" title={container.image}>{container.image}</small>
             </div>
           </div>
           <div className="docker-card-actions">
@@ -67,7 +67,11 @@ export function DockerDetailsDialog({
           </div>
           <div className="docker-detail-item">
             <small>Auto start</small>
-            <strong>{container.autoStart ? "yes" : "no"}</strong>
+            <label className="docker-autostart-detail">
+              <input type="checkbox" aria-label="Autostart" checked={container.autoStart === true} disabled />
+              <strong>{container.autoStart === true ? "On" : container.autoStart === false ? "Off" : "Unknown"}</strong>
+            </label>
+            <small>Change in native Unraid. The API currently replaces the entire autostart configuration.</small>
           </div>
           <div className="docker-detail-item">
             <small>Created</small>

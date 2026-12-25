@@ -34,6 +34,7 @@ export function useUnraidAppController() {
   const [trustSelfSigned, setTrustSelfSigned] = useState(true);
   const [serverName, setServerName] = useState("");
   const [setupDone, setSetupDone] = useState(false);
+  const [configurationKnown, setConfigurationKnown] = useState(false);
   const [offline, setOffline] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSavingSetup, setIsSavingSetup] = useState(false);
@@ -75,6 +76,7 @@ export function useUnraidAppController() {
     updateIntervalMs,
     reloadNonce,
     setSetupDone,
+    setConfigurationKnown,
     setOffline,
     setIsLoading,
     setScopeInfo,
@@ -146,21 +148,6 @@ export function useUnraidAppController() {
     };
   }, [message]);
 
-  const filteredContainers = useMemo(() => {
-    const containers = docker?.containers ?? [];
-    const query = dockerSearch.trim().toLowerCase();
-    if (!query) {
-      return containers;
-    }
-
-    return containers.filter((container) =>
-      [container.name, container.image, container.stateLabel, container.network]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [docker, dockerSearch]);
-
   const filteredVms = useMemo(() => {
     const vms = vmsData?.vms ?? [];
     const query = vmSearch.trim().toLowerCase();
@@ -222,6 +209,7 @@ export function useUnraidAppController() {
     tab,
     setTab,
     setupDone,
+    configurationKnown,
     offline,
     isLoading,
     overview,
@@ -269,7 +257,6 @@ export function useUnraidAppController() {
     setTrustSelfSigned,
     isSavingSetup,
     isTestingSetup,
-    filteredContainers,
     filteredVms,
     canWriteControls,
     activeServer,

@@ -28,10 +28,10 @@ body {
   isolation: isolate;
   min-height: 100vh;
   min-height: 100dvh;
-  padding-top: calc(var(--safe-top) + 1.15rem);
-  padding-right: calc(var(--safe-right) + 1.15rem);
-  padding-bottom: calc(var(--safe-bottom) + 1.15rem);
-  padding-left: calc(var(--safe-left) + 1.15rem);
+  padding-top: calc(var(--safe-top) + 0.55rem);
+  padding-right: calc(var(--safe-right) + 0.55rem);
+  padding-bottom: calc(var(--safe-bottom) + 0.55rem);
+  padding-left: calc(var(--safe-left) + 0.55rem);
   color: #f8fafc;
 }
 
@@ -83,8 +83,8 @@ body {
   position: relative;
   z-index: 1;
   margin: 0 auto;
-  max-width: 470px;
-  padding-bottom: calc(6.4rem + var(--safe-bottom));
+  max-width: 1040px;
+  padding-bottom: calc(5rem + var(--safe-bottom));
 }
 
 .header {
@@ -93,7 +93,7 @@ body {
   justify-content: center;
   align-items: center;
   gap: 0.35rem;
-  margin-bottom: 0.75rem;
+  margin-bottom: 0.4rem;
   min-height: 48px;
   z-index: 80;
 }
@@ -303,13 +303,13 @@ button.server-switcher-item.active {
 }
 
 .card {
-  margin-top: 1rem;
-  padding: 1.05rem 1.05rem 1rem;
+  margin-top: 0.5rem;
+  padding: 0.72rem 0.8rem;
   border: 1px solid #ffffff2b;
   background: linear-gradient(180deg, #ffffff22, #ffffff14);
   box-shadow: 0 18px 38px #0000005f, inset 0 1px 0 #ffffff2a;
   backdrop-filter: blur(14px) saturate(130%);
-  border-radius: 22px;
+  border-radius: 15px;
   animation: cardIn 220ms ease;
 }
 
@@ -1143,3 +1143,76 @@ button.dialog-close-icon:hover {
     max-width: 58%;
   }
 }
+
+
+/* Docker organizer cards use a dense list; nested folders do not duplicate
+   card padding on every level. Larger screens retain usable content width. */
+.docker-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 0.75rem;
+}
+.docker-summary .icon-row { margin: 0.3rem 0 0; }
+.docker-list { display: grid; gap: 0.32rem; margin-top: 0.45rem; }
+.docker-list .docker-container-card { margin-top: 0; padding: 0.4rem 0.55rem; border-radius: 10px; }
+.docker-list .row { gap: 0.35rem; }
+.docker-list .docker-title { gap: 0.4rem; }
+.docker-list .docker-title h3 { font-size: 0.98rem; }
+.docker-image { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: 1.95rem; }
+.docker-folder { min-width: 0; }
+button.docker-folder-toggle {
+  width: 100%;
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.4rem 0.6rem;
+  border-radius: 10px;
+  background: rgba(var(--accent-rgb), 0.15);
+  border: 1px solid rgba(var(--accent-rgb), 0.38);
+  text-transform: none;
+  box-shadow: none;
+  color: inherit;
+  text-align: left;
+}
+button.docker-folder-toggle:disabled { opacity: 1; cursor: default; }
+.docker-folder-toggle svg { flex-shrink: 0; }
+.docker-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-folder-count { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+.docker-folder-content { display: grid; gap: 0.32rem; margin-top: 0.32rem; padding-left: 0.42rem; border-left: 1px solid rgba(var(--accent-rgb), 0.45); }
+.docker-search-count, .docker-empty { margin: 0.4rem 0.35rem; font-size: 0.82rem; }
+@media (max-width: 420px) {
+  .docker-summary { gap: 0 0.35rem; }
+  .docker-folder-content { padding-left: 0.22rem; }
+  .docker-card-actions { gap: 0.22rem; }
+  .docker-list .docker-icon { width: 22px; height: 22px; }
+  .docker-image { margin-left: 1.8rem; }
+}
+
+.docker-folder-header { display: flex; align-items: stretch; min-width: 0; gap: 0.3rem; }
+.docker-folder-header .docker-folder-toggle { min-width: 0; flex: 1; }
+.docker-folder-count { flex-shrink: 0; white-space: nowrap; }
+button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; align-self: stretch; flex-shrink: 0; }
+.folder-action-dialog { max-height: min(90dvh, 45rem); overflow-y: auto; }
+.folder-action-items { list-style: none; padding: 0; margin: 0.6rem 0; display: grid; gap: 0.35rem; }
+.folder-action-items li { display: grid; gap: 0.2rem; padding: 0.35rem 0.2rem; border-bottom: 1px solid rgba(var(--accent-rgb), 0.25); overflow-wrap: anywhere; }
+.folder-action-error { color: #fca5a5; }
+.app.theme-light .folder-action-error { color: #b91c1c; }
+
+/* Keep actions readable at narrow widths: the title and image yield space. */
+.docker-list, .docker-folder-content { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.docker-list .docker-container-card { min-width: 0; max-width: 100%; }
+.docker-list .docker-title { flex: 1; min-width: 0; }
+.docker-list .docker-title h3 { min-width: 0; }
+.docker-list .docker-card-actions { flex-shrink: 0; min-width: max-content; }
+.docker-list .docker-card-actions .pill { max-width: none; flex-shrink: 0; overflow: visible; text-overflow: clip; white-space: nowrap; }
+.docker-list .docker-card-actions > button { flex-shrink: 0; }
+.docker-autostart { display: inline-flex; flex-shrink: 0; opacity: 0.7; }
+.docker-autostart.on { opacity: 1; color: var(--accent); }
+.docker-autostart-detail { display: flex; align-items: center; gap: 0.3rem; }
+.docker-dialog-title h3 { white-space: normal; overflow-wrap: anywhere; }
+.docker-dialog-image { white-space: normal; user-select: text; }
+
+.docker-list .docker-image { display: flex; min-width: 0; }
+.docker-image-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-image-digest { flex-shrink: 0; white-space: nowrap; }

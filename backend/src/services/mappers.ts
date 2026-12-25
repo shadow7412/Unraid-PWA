@@ -1,3 +1,4 @@
+import { mapDockerOrganizer } from "./dockerOrganizer.js";
 import type {
   ArrayResponse,
   DockerResponse,
@@ -360,11 +361,11 @@ export function mapOverview(data: unknown): OverviewResponse {
   };
 }
 
-export function mapDocker(data: unknown): DockerResponse {
+export function mapDocker(data: unknown, organizer?: unknown): DockerResponse {
   const record = data as {
     containers?: Array<Record<string, unknown>>;
     dockerContainers?: Array<Record<string, unknown>>;
-    docker?: { containers?: Array<Record<string, unknown>> };
+    docker?: { containers?: Array<Record<string, unknown>>; organizer?: unknown };
   };
   const source = record.containers ?? record.dockerContainers ?? record.docker?.containers ?? [];
   const containers = source.map((item) => {
@@ -430,7 +431,7 @@ export function mapDocker(data: unknown): DockerResponse {
       endpoint,
       ports: portSummary ? (hasMorePorts ? `${portSummary}...` : portSummary) : "-",
       createdAt: formatEpochSeconds(item.created),
-      autoStart: Boolean(item.autoStart),
+      autoStart: typeof item.autoStart === "boolean" ? item.autoStart : null,
       stateLabel,
       status,
     };
@@ -442,6 +443,7 @@ export function mapDocker(data: unknown): DockerResponse {
       stopped: Math.max(0, containers.length - running),
     },
     containers,
+    organizer: mapDockerOrganizer(organizer ?? record.docker?.organizer, containers),
   };
 }
 

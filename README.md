@@ -138,3 +138,14 @@ npm run test:e2e
 ## License
 
 MIT (`LICENSE`).
+
+### Docker folders
+
+On Unraid versions that expose the native GraphQL Docker organizer, the Docker
+tab displays the existing default-view folders in their configured hierarchy
+and order (including nested folders). Folders can be expanded or collapsed; a
+search matches folder names or container names, images, status and networks,
+and automatically opens matching sections. Containers not present in the
+organizer are always shown, and older API versions fall back to the flat list.
+This is a read-only view of native organization: folder editing stays in Unraid
+and the PWA does not create its own independent folder database.
