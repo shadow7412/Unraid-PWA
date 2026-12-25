@@ -4,7 +4,7 @@ import type { DockerAction, DockerData, ServerRecord } from "../../types";
 import { DockerLogo } from "../DockerLogo";
 import { IconRow } from "../IconRow";
 import { StatusPill } from "../StatusPill";
-import { NativeTerminalHandoff } from "./NativeTerminalHandoff";
+import { DirectTerminal } from "./DirectTerminal";
 import { UrlValue } from "./UrlValue";
 
 type DockerContainer = DockerData["containers"][number];
@@ -15,6 +15,7 @@ type DockerDetailsDialogProps = {
   canWriteControls: boolean;
   nativeServer: ServerRecord | null;
   nativeConsoleEnabled: boolean;
+  consoleVisible: boolean;
   onClose: () => void;
   onRequestAction: (action: DockerAction) => void;
 };
@@ -25,6 +26,7 @@ export function DockerDetailsDialog({
   canWriteControls,
   nativeServer,
   nativeConsoleEnabled,
+  consoleVisible,
   onClose,
   onRequestAction,
 }: DockerDetailsDialogProps) {
@@ -115,7 +117,7 @@ export function DockerDetailsDialog({
           </button>
         </div>
         {!canWriteControls && <small>Write controls disabled: current API scopes are read-only.</small>}
-        <NativeTerminalHandoff server={nativeServer} target={{type:"container",container}} enabled={nativeConsoleEnabled} />
+        {consoleVisible&&<DirectTerminal server={nativeServer} target={{type:"container",container}} enabled={nativeConsoleEnabled} />}
       </div>
     </div>
   );

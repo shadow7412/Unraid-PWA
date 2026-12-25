@@ -47,6 +47,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
         memoryUsed: "28 GB",
         memoryTotal: "62 GB",
         notifications: [],
+        parity: {status:"unknown"}, lastParityCheck:{}, ups:{devices:[]}, unreadNotifications:{total:0}, accessUrls:[],
       }),
     });
   });
@@ -74,6 +75,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
       contentType: "application/json",
       body: JSON.stringify({
         summary: { running: 1, stopped: 0 },
+        serverId: "srv-1",
         containers: [
           {
             id: "apache",
@@ -101,12 +103,13 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
   await page.goto("/");
 
   // Dashboard visible
-  await expect(page.getByRole("heading", { name: /Unraid/i }).first()).toBeVisible();
+  await expect(page.getByRole("heading", {name:"Usage",exact:true})).toBeVisible();
   await page.getByRole("button", { name: /docker/i }).first().click();
   await expect(page.getByText("Docker Overview")).toBeVisible();
 
-  // Trigger restart action with confirmation
+  // Trigger restart from the current container details UI with confirmation
+  await page.getByRole("button", {name:"Open info for ApacheGuacamole"}).click();
   await page.getByRole("button", { name: "Restart" }).first().click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByRole("dialog").filter({hasText:"Confirm action"})).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
 });

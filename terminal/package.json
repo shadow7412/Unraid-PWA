@@ -1,0 +1,8 @@
+{
+  "name": "unraid-pwa-terminal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start": "node server.mjs", "test": "node --test *.test.mjs"},
+  "dependencies": {"ssh2": "^1.17.0", "ws": "^8.18.3"}
+}

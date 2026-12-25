@@ -150,22 +150,12 @@ organizer are always shown, and older API versions fall back to the flat list.
 This is a read-only view of native organization: folder editing stays in Unraid
 and the PWA does not create its own independent folder database.
 
-### Native terminals
+### Direct terminals
 
-The Terminal tab opens native Unraid's host-terminal page. A running
-container's Details dialog opens the native Docker page and identifies the
-exact container whose **Console** action to select. Both are explicit
-handoffs, not embedded shells. Native Unraid must be reachable directly from
-the browser on the configured separate HTTPS origin and may ask for its own
-sign-in. The PWA never sends API keys, forwards native session cookies,
-opens a shell itself, proxies WebSockets, or accepts commands. The native
-console's authorization applies independently; close native console windows
-and sign out of native Unraid when done. A PWA navigation/logout cannot
-terminate an independently authenticated native window.
-
-The PWA checks live server identity and write-access availability before
-handoff, and rechecks the exact running container ID and name against
-the fresh Docker list for container handoffs. Those requests bypass the
-service-worker data cache. HTTP, credentials in URLs, loopback or same-origin
-routes are not used. If the host uses a version with different terminal
-routes or the popup is blocked, open the terminal using the native web UI.
+The Terminal tab and a running container's Details dialog offer an interactive
+in-app terminal. No navigation to the native web UI is required. To enable
+this optional feature, install the separate terminal service configured for
+an authorized owner and set each server’s SSH details in Settings. Terminal
+controls only appear for configured servers; the regular PWA has no SSH
+credentials and does not proxy terminal input. See
+[the direct terminal deployment and security guide](docs/direct-terminal.md).

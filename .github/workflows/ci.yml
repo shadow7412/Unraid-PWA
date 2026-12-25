@@ -5,9 +5,12 @@ on:
     branches: ["main", "master"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
@@ -21,12 +24,16 @@ jobs:
           cache-dependency-path: |
             backend/package-lock.json
             frontend/package-lock.json
+            terminal/package-lock.json
 
       - name: Install backend deps
         run: npm --prefix backend ci
 
       - name: Install frontend deps
         run: npm --prefix frontend ci
+
+      - name: Install terminal deps
+        run: npm --prefix terminal ci --ignore-scripts
 
       - name: Lint
         run: npm run lint
@@ -36,3 +43,24 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Install Chromium
+        run: npm --prefix frontend exec -- playwright install --with-deps chromium
+
+      - name: Browser regressions
+        run: |
+          npm --prefix frontend run dev -- --host 127.0.0.1 --port 5173 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:5173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:5173/ >/dev/null
+          E2E_BASE_URL=http://127.0.0.1:5173 npm --prefix frontend run test:e2e -- --workers=1
+
+      - name: Build PWA image
+        run: docker build --tag unraid-pwa-ci .
+
+      - name: Build terminal image
+        run: docker build --tag unraid-pwa-terminal-ci terminal
