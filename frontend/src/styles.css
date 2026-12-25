@@ -1443,6 +1443,10 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 
 .overview-usage > small { display: block; }
 
+/* Independent stacks preserve card grouping as telemetry expands or expires. */
+.native-dashboard { display:grid; align-items:start; gap:.65rem; }
+.dashboard-column { display:flex; flex-direction:column; gap:.65rem; min-width:0; }
+.dashboard-column > .card { margin:0; min-width:0; }
 .native-dashboard .card { overflow-wrap: anywhere; }
 .dashboard-server-identity { display:flex; align-items:center; gap:.8rem; margin:.65rem 0; min-width:0; }
 .dashboard-server-image, .dashboard-server-generic { width:72px; height:72px; object-fit:contain; color:rgba(var(--accent-rgb),.8); flex-shrink:0; }
@@ -1458,8 +1462,30 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .dashboard-tray > small {grid-column:1 / -1;overflow:hidden;overflow-wrap:anywhere}
 .dashboard-link-row {display:flex;align-items:center;gap:.45rem;width:100%;min-height:44px;margin:.35rem 0;border-radius:5px;background:#ffffff13;box-shadow:none;text-align:left;color:inherit}
 .dashboard-link-row span {margin-left:auto;font-weight:400;font-size:.8rem;overflow-wrap:anywhere}
-.dashboard-freshness { display: block; font-size: .72rem; opacity: .8; margin: .2rem 0 .4rem; }
 .dashboard-note {font-size:.77rem;margin-top:.55rem;opacity:.65}
+
+/* Keep freshness in a fixed header slot, never in an expanding card row. */
+.dashboard-card-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8rem;
+  align-items: center;
+  gap: .35rem;
+}
+.dashboard-card-heading { display:flex; align-items:center; gap:.3rem; min-width:0; }
+.dashboard-card-heading h2 { min-width:0; }
+.dashboard-card-age {
+  display:block; min-height:1.2em; text-align:right;
+  font-size:.7rem; line-height:1.2; font-variant-numeric:tabular-nums;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:.75;
+}
+.dashboard-card-age[data-state="fresh"] { visibility:hidden; }
+.header-status-retry {
+  font-size:inherit; line-height:inherit; padding:0 .25rem; margin:0; color:inherit;
+  background:transparent; border:0; box-shadow:none; text-decoration:underline;
+  min-height:0; min-width:0;
+}
+.header-status-retry:disabled { visibility:hidden; }
+
 
 .array-page-grid { display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem; }
 .storage-section {min-width:0;margin:0;}

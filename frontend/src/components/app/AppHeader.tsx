@@ -18,6 +18,7 @@ type AppHeaderProps = {
   headerServerName: string;
   offline: boolean;
   dataState:"loading"|"ready"|"unavailable";
+  onRetry:()=>void;
   servers: ServerRecord[];
   activeServerId: string | null;
   onActivateServer: (id: string) => void;
@@ -30,6 +31,7 @@ export function AppHeader({
   headerServerName,
   offline,
   dataState,
+  onRetry,
   servers,
   activeServerId,
   onActivateServer,
@@ -167,6 +169,7 @@ export function AppHeader({
             <small className={offline||dataState==="unavailable" ? "header-status offline" : "header-status online"}>
               <span className="header-status-dot" aria-hidden />
               {offline?"offline":dataState==="unavailable"?"API unavailable":dataState==="loading"?"connecting":"online"}
+              <button type="button" className="header-status-retry" onClick={onRetry} disabled={!offline&&dataState!=="unavailable"}>Retry</button>
             </small>
           ) : null}
         </div>

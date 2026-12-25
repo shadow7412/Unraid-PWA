@@ -32,6 +32,7 @@ type UseUnraidActionsInput = {
   setAccentColor: Dispatch<SetStateAction<string>>;
   setTrustSelfSigned: Dispatch<SetStateAction<boolean>>;
   setReloadNonce: Dispatch<SetStateAction<number>>;
+  onCredentialChanged:()=>void;
   setPendingAction: Dispatch<SetStateAction<PendingAction | null>>;
   setArchivingNotificationId: Dispatch<SetStateAction<string | null>>;
   setServerName: Dispatch<SetStateAction<string>>;
@@ -251,6 +252,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
         [id]: "",
       }));
       if (input.activeServerId === id) {
+        input.onCredentialChanged();
         input.setScopeInfo(tested.scopes);
         input.setMissingScopes(tested.missingScopes);
         input.setCanWriteFromServer(Boolean(tested.canWrite));

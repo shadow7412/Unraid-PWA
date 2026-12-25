@@ -1,5 +1,6 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { callApi } from "../api";
+import { mergeOverviewSnapshot } from "../lib/overviewSnapshot";
 import type { ArrayData, DockerData, Overview, OverviewSnapshot, ServerRecord, SharesData, Tab, VmsData } from "../types";
 
 export type DataState = "loading" | "ready" | "unavailable";
@@ -7,9 +8,9 @@ type Setter<T> = Dispatch<SetStateAction<T>>;
 type ServerStatus = {configured:boolean;id?:string;baseUrl?:string;name?:string;accentColor?:string;trustSelfSigned?:boolean;scopes?:string[];canWrite?:boolean};
 type ServerList = {activeServerId:string|null;servers:ServerRecord[]};
 type Input = {
-  tab:Tab;activeServerId:string|null;setupDone:boolean;offline:boolean;updateIntervalMs:number;reloadNonce:number;coresExpanded:boolean;
+  tab:Tab;activeServerId:string|null;profileKey:string|null;setupDone:boolean;offline:boolean;updateIntervalMs:number;reloadNonce:number;coresExpanded:boolean;
   setSetupDone:Setter<boolean>;setConfigurationKnown:Setter<boolean>;setOffline:Setter<boolean>;
-  setDataState:Setter<DataState>;setDataServerId:Setter<string|null>;
+  setDataState:Setter<DataState>;setDataProfileKey:Setter<string|null>;
   setScopeInfo:Setter<string[]>;setCanWriteFromServer:Setter<boolean>;setServerUrl:Setter<string>;setServerName:Setter<string>;
   setTrustSelfSigned:Setter<boolean>;setServers:Setter<ServerRecord[]>;setActiveServerId:Setter<string|null>;
   setThemeMode:Setter<"dark"|"light">;setAccentColor:Setter<string>;
@@ -95,11 +96,11 @@ export function useUnraidPolling(input:Input):void {
     input.setServerUrl,input.setServerName,input.setTrustSelfSigned,input.setServers,input.setActiveServerId,input.setThemeMode,input.setAccentColor]);
 
   useEffect(()=>{
-    const {activeServerId:serverId,tab}=input;
-    if(knownScope.current!==serverId){
-      knownScope.current=serverId;
+    const {activeServerId:serverId,profileKey,tab}=input;
+    if(knownScope.current!==profileKey){
+      knownScope.current=profileKey;
       input.setOverview(null);input.setArrayData(null);input.setSharesData(null);input.setDocker(null);input.setVmsData(null);
-      input.setDataServerId(serverId);
+      input.setDataProfileKey(profileKey);
     }
     if(input.offline&&tab==="overview")input.setOverview(markStale);
     if(!serverId||!input.setupDone||input.offline||tab==="terminal")return;
@@ -111,7 +112,7 @@ export function useUnraidPolling(input:Input):void {
       if(hidden()){schedule();return;}
       running=true;const request=new AbortController();controller=request;
       const opts={signal:request.signal,timeoutMs:DATA_TIMEOUT_MS,cache:"no-store",headers:{"x-unraid-server-id":serverId!}} as const;
-      const valid=()=>!stopped&&!request.signal.aborted&&knownScope.current===serverId;
+      const valid=()=>!stopped&&!request.signal.aborted&&knownScope.current===profileKey;
       try{
         switch(tab){
           case "overview":{
@@ -128,7 +129,7 @@ export function useUnraidPolling(input:Input):void {
                 (snapshot.overview!==null&&(!snapshot.overview||typeof snapshot.overview!=="object"||Array.isArray(snapshot.overview))))
               throw new Error("Invalid dashboard snapshot");
             refreshing=snapshot.refreshing;
-            input.setOverview({...snapshot.overview,sections:snapshot.sections});
+            input.setOverview(previous=>mergeOverviewSnapshot(previous,snapshot));
             // A useful partial snapshot is immediately visible. The BFF owns
             // native refresh scheduling; reading its snapshot never fans out.
             if(snapshot.overview&&Object.values(snapshot.sections).some(section=>section.updatedAt!==null)){
@@ -169,6 +170,6 @@ export function useUnraidPolling(input:Input):void {
     document.addEventListener("visibilitychange",onVisibility);
     void poll();
     return()=>{stopped=true;window.clearTimeout(timer);controller?.abort();document.removeEventListener("visibilitychange",onVisibility);};
-  },[input.tab,input.activeServerId,input.setupDone,input.offline,input.updateIntervalMs,input.reloadNonce,input.coresExpanded,
-    input.setDataServerId,input.setDataState,input.setOverview,input.setArrayData,input.setSharesData,input.setDocker,input.setVmsData]);
+  },[input.tab,input.activeServerId,input.profileKey,input.setupDone,input.offline,input.updateIntervalMs,input.reloadNonce,input.coresExpanded,
+    input.setDataProfileKey,input.setDataState,input.setOverview,input.setArrayData,input.setSharesData,input.setDocker,input.setVmsData]);
 }
