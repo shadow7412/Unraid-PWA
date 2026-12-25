@@ -13,8 +13,11 @@ self.addEventListener("fetch",e=>{if(e.request.mode==="navigate")e.respondWith(c
 
 test("installed stale worker upgrades, serves current online HTML, discards previous private API/page caches and retains offline shell",async({page,context})=>{
   test.skip(!existsSync(path.join(dist,"sw.js")),"production build required (CI builds before browser tests)");
-  let old=true;let navReads=0;
+  let old=true;let navReads=0;let originOffline=false;
   const server=http.createServer((req,res)=>{
+    // Chromium versions differ in whether context.setOffline also affects
+    // requests initiated by a service worker. Make the origin unreachable too.
+    if(originOffline){req.socket.destroy();return;}
     const url=new URL(req.url??"/","http://fixture.test");const p=url.pathname;
     const send=(type:string,body:string|Buffer)=>{res.setHeader("content-type",type);res.setHeader("cache-control","no-store");res.end(body);};
     if(old&&p==="/sw.js"){send("text/javascript",staleWorker);return;}
@@ -45,10 +48,17 @@ test("installed stale worker upgrades, serves current online HTML, discards prev
     const prior=navReads;await page.reload();
     await expect(page.getByText("First run setup")).toBeVisible();
     expect(navReads).toBeGreaterThan(prior);
+    originOffline=true;
     await context.setOffline(true);
+    // Wait for the newly loaded app to attempt its initial config request, not
+    // merely for its initial offline hint. This also ensures its listeners are mounted.
+    const configFailure=page.waitForEvent("requestfailed",{predicate:r=>new URL(r.url()).pathname==="/api/servers/status"&&r.failure()?.errorText!=="net::ERR_ABORTED"});
     await page.reload();
+    await configFailure;
     await expect(page.getByText("Could not check server configuration. Retrying automatically.")).toBeVisible();
+    originOffline=false;
     await context.setOffline(false);
+    await expect(page.getByText("First run setup")).toBeVisible();
   }finally{
     await context.setOffline(false);await page.goto("about:blank").catch(()=>{});
     await new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();});

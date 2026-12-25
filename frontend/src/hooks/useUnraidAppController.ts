@@ -35,7 +35,10 @@ export function useUnraidAppController() {
   const [serverName, setServerName] = useState("");
   const [setupDone, setSetupDone] = useState(false);
   const [configurationKnown, setConfigurationKnown] = useState(false);
-  const [offline, setOffline] = useState(false);
+  // A newly opened installed shell may already be offline; the offline event
+  // will not fire again just because the document was reloaded. A successful
+  // live configuration probe still overrides the browser network hint.
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
   const [dataState,setDataState]=useState<DataState>("loading");
   const [dataServerId,setDataServerId]=useState<string|null>(null);
   const [isSavingSetup, setIsSavingSetup] = useState(false);

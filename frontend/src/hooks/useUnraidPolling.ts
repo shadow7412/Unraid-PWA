@@ -40,7 +40,7 @@ export function useUnraidPolling(input:Input):void {
   const lastDetailsAttempt=useRef(0);
   const detailsFailed=useRef(false);
   useEffect(()=>{
-    let stopped=false;let timer:number;let controller:AbortController|null=null;
+    let stopped=false;let timer:number;let controller:AbortController|null=null;let restartPending=false;
     async function refresh(){
       if(stopped||controller)return;
       const request=new AbortController();controller=request;
@@ -72,11 +72,23 @@ export function useUnraidPolling(input:Input):void {
           input.setAccentColor(accent??settings.value.accentColor);
         }
       }catch{if(!stopped&&!request.signal.aborted)input.setOffline(true);}
-      finally{controller=null;if(!stopped)timer=window.setTimeout(refresh,CONFIG_REFRESH_MS);}
+      finally{
+        controller=null;
+        if(!stopped){
+          if(restartPending){restartPending=false;void refresh();}
+          else timer=window.setTimeout(refresh,CONFIG_REFRESH_MS);
+        }
+      }
     }
-    function onOnline(){window.clearTimeout(timer);void refresh();}
-    function onOffline(){input.setOffline(true);}
-    function onVisibility(){if(!hidden())onOnline();}
+    function onOnline(){
+      window.clearTimeout(timer);
+      // Do not let a probe from the previous network state postpone recovery
+      // for the entire configuration refresh interval.
+      if(controller){restartPending=true;controller.abort();return;}
+      void refresh();
+    }
+    function onOffline(){restartPending=false;input.setOffline(true);controller?.abort();}
+    function onVisibility(){if(!hidden()){window.clearTimeout(timer);void refresh();}}
     window.addEventListener("online",onOnline);window.addEventListener("offline",onOffline);document.addEventListener("visibilitychange",onVisibility);
     void refresh();
     return()=>{stopped=true;controller?.abort();window.clearTimeout(timer);window.removeEventListener("online",onOnline);window.removeEventListener("offline",onOffline);document.removeEventListener("visibilitychange",onVisibility);};
