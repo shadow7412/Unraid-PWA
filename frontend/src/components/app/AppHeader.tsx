@@ -17,6 +17,7 @@ type AppHeaderProps = {
   tab: Tab;
   headerServerName: string;
   offline: boolean;
+  dataState:"loading"|"ready"|"unavailable";
   servers: ServerRecord[];
   activeServerId: string | null;
   onActivateServer: (id: string) => void;
@@ -28,6 +29,7 @@ export function AppHeader({
   tab,
   headerServerName,
   offline,
+  dataState,
   servers,
   activeServerId,
   onActivateServer,
@@ -162,9 +164,9 @@ export function AppHeader({
         <div className="header-title-stack">
           <h1>{title}</h1>
           {setupDone && tab === "overview" ? (
-            <small className={offline ? "header-status offline" : "header-status online"}>
+            <small className={offline||dataState==="unavailable" ? "header-status offline" : "header-status online"}>
               <span className="header-status-dot" aria-hidden />
-              {offline ? "offline" : "online"}
+              {offline?"offline":dataState==="unavailable"?"API unavailable":dataState==="loading"?"connecting":"online"}
             </small>
           ) : null}
         </div>

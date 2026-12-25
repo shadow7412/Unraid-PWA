@@ -21,26 +21,47 @@ import { useUnraidAppController } from "./hooks/useUnraidAppController";
 
 export default function App() {
   const app = useUnraidAppController();
-  const [terminalAccess,setTerminalAccess]=useState<{serverId:string;access:TerminalAvailability}|null>(null);
+  const [terminalAccess,setTerminalAccess]=useState<{serverId:string;baseUrl:string;access:TerminalAvailability;verified:boolean}|null>(null);
   const [terminalRefresh,setTerminalRefresh]=useState(0);
   const activeServer=app.activeServer;
-  const terminalConfig=terminalAccess?.serverId===activeServer?.id?terminalAccess?.access:undefined;
-  const hostTerminalVisible=terminalConfig?.host===true;
-  const consoleVisible=terminalConfig?.container===true;
+  const terminalConfig=terminalAccess?.serverId===activeServer?.id&&terminalAccess?.baseUrl===activeServer?.baseUrl?terminalAccess:undefined;
+  const hostTerminalVisible=terminalConfig?.access.host===true;
+  const consoleVisible=terminalConfig?.access.container===true;
+  const terminalVerified=terminalConfig?.verified===true&&!app.offline;
   useEffect(()=>{
-    const controller=new AbortController();
-    if(!activeServer||!app.setupDone||app.offline){setTerminalAccess(null);return;}
-    terminalAvailability(activeServer,controller.signal).then(access=>{
-      if(!controller.signal.aborted)setTerminalAccess({serverId:activeServer.id,access});
-    }).catch(()=>{if(!controller.signal.aborted)setTerminalAccess(null);});
-    return ()=>controller.abort();
+    let timer:number;let controller:AbortController|null=null;let stopped=false;
+    if(!activeServer||!app.setupDone){setTerminalAccess(null);return;}
+    const server=activeServer;
+    const markUnverified=()=>setTerminalAccess(old=>old?.serverId===server.id&&old.baseUrl===server.baseUrl?{...old,verified:false}:old);
+    if(app.offline){markUnverified();return;}
+    async function refresh(){
+      if(stopped||controller)return;
+      controller=new AbortController();
+      const request=controller;
+      try{
+        const access=await terminalAvailability(server,request.signal);
+        if(!stopped&&!request.signal.aborted)setTerminalAccess({serverId:server.id,baseUrl:server.baseUrl,access,verified:true});
+      }catch{if(!stopped&&!request.signal.aborted)markUnverified();}
+      finally{
+        controller=null;
+        if(!stopped)timer=window.setTimeout(refresh,30000); // same cadence as broker authorization rechecks
+      }
+    }
+    const visible=()=>{if(document.visibilityState==="visible"){window.clearTimeout(timer);void refresh();}};
+    document.addEventListener("visibilitychange",visible);
+    void refresh();
+    return()=>{stopped=true;controller?.abort();window.clearTimeout(timer);document.removeEventListener("visibilitychange",visible);};
   },[activeServer?.id,activeServer?.baseUrl,app.setupDone,app.offline,terminalRefresh,app.settingsOpen]);
   useEffect(()=>{
+    // Only a definitive response (or a switch away from the previous profile)
+    // removes a previously available terminal, not a failed status request.
     if(app.tab==="terminal"&&!hostTerminalVisible)app.setTab("overview");
   },[app.tab,hostTerminalVisible]);
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
+  const viewHasData=app.tab==="overview"?!!app.overview:app.tab==="array"?!!app.arrayData:app.tab==="shares"?!!app.sharesData:app.tab==="docker"?!!app.docker:app.tab==="vms"?!!app.vmsData:true;
+  const dataWrite=app.canWriteControls&&!app.offline&&app.dataState==="ready"&&viewHasData;
   const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
 
   useEffect(()=>{
@@ -65,6 +86,7 @@ export default function App() {
           tab={app.tab}
           headerServerName={app.headerServerName}
           offline={app.offline}
+          dataState={app.dataState}
           servers={app.servers}
           activeServerId={app.activeServerId}
           onActivateServer={(id) => {
@@ -73,7 +95,7 @@ export default function App() {
           onOpenSettings={() => app.setSettingsOpen(true)}
         />}
 
-        {!terminalMode && app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
+        {!terminalMode && app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified} />}
 
         {!app.configurationKnown && (
           <FrostedCard>
@@ -108,21 +130,22 @@ export default function App() {
           />
         )}
 
-        {app.setupDone && app.tab === "overview" && app.isLoading && (
+        {app.setupDone&&!showSetupForm&&app.tab!=="terminal"&&(!viewHasData||app.dataState==="unavailable"||app.offline)&&(
           <FrostedCard>
-            <SectionHeader title="Loading overview" />
-            <SkeletonLine />
-            <SkeletonLine width="70%" />
+            <SectionHeader title={app.offline?"Connection unavailable":app.dataState==="unavailable"?"Native API unavailable":"Loading "+(app.tab==="overview"?"overview":app.tab==="array"?"storage":app.tab)} />
+            {app.offline||app.dataState==="unavailable"?
+              <><p role="status">{viewHasData?"Showing last known data; controls disabled until refreshed.":"Server configuration is available, but live data is not. Retrying automatically."}</p><button type="button" onClick={app.refreshData}>Retry</button></>:
+              <SkeletonLine/>}
           </FrostedCard>
         )}
 
-        {app.setupDone && app.tab === "overview" && app.overview && !app.isLoading && (
+        {app.setupDone && app.tab === "overview" && app.overview && (
           <OverviewTab
             overview={app.overview}
             docker={app.docker}
             vms={app.vmsData}
             onNavigate={app.setTab}
-            canWriteControls={app.canWriteControls}
+            canWriteControls={dataWrite}
             archivingNotificationId={app.archivingNotificationId}
             onArchiveNotification={(notificationId) => {
               void app.archiveNotificationById(notificationId);
@@ -134,24 +157,24 @@ export default function App() {
           <ArrayTab
             arrayData={app.arrayData}
             activeServerId={app.activeServerId}
-            canWriteControls={app.canWriteControls}
+            canWriteControls={dataWrite}
             onRequestArrayAction={(action) => app.setPendingAction({ target: "array", action })}
           />
         )}
 
-        {app.setupDone && app.tab === "shares" && <SharesTab shares={app.sharesData?.shares ?? []} />}
+        {app.setupDone && app.tab === "shares" && app.sharesData && <SharesTab shares={app.sharesData.shares} />}
 
         {terminalMode && (
           <DirectTerminal key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
-            enabled={app.configurationKnown && !app.offline && app.canWriteControls && !app.addServerOpen}/>
+            enabled={app.configurationKnown && terminalVerified && app.canWriteControls && !app.addServerOpen}/>
         )}
 
-        {app.setupDone && app.tab === "docker" && (
+        {app.setupDone && app.tab === "docker" && app.docker && (
           <DockerTab
             key={app.activeServerId ?? "default"}
             docker={app.docker}
             activeServerId={app.activeServerId}
-            canWriteControls={app.canWriteControls && !app.offline}
+            canWriteControls={dataWrite}
             dockerSearch={app.dockerSearch}
             onDockerSearchChange={app.setDockerSearch}
             onOpenContainerInfo={app.setDockerInfoOpenId}
@@ -164,9 +187,9 @@ export default function App() {
             activeServerBaseUrl={app.activeServer?.baseUrl}
             nativeServer={app.activeServer}
             consoleVisible={consoleVisible}
-            logsEnabled={!app.offline && app.docker?.serverId === app.activeServerId}
-            nativeConsoleEnabled={!app.offline && app.canWriteControls && app.docker?.serverId === app.activeServerId}
-            canWriteControls={app.canWriteControls}
+            logsEnabled={!app.offline && app.dataState==="ready" && app.docker?.serverId === app.activeServerId}
+            nativeConsoleEnabled={terminalVerified && dataWrite && app.docker?.serverId === app.activeServerId}
+            canWriteControls={dataWrite}
             onClose={() => app.setDockerInfoOpenId(null)}
             onRequestAction={(action) =>
               app.setPendingAction({ target: "docker", id: selectedDocker.id, action })
@@ -187,7 +210,7 @@ export default function App() {
         {app.setupDone && app.tab === "vms" && selectedVm && (
           <VmDetailsDialog
             vm={selectedVm}
-            canWriteControls={app.canWriteControls}
+            canWriteControls={dataWrite}
             onClose={() => app.setVmInfoOpenId(null)}
             onRequestAction={(action) =>
               app.setPendingAction({ target: "vm", id: selectedVm.id, action })
@@ -248,7 +271,7 @@ export default function App() {
           onUpdateIntervalChange={app.setUpdateIntervalMs}
         />
 
-        {terminalMode && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
+        {terminalMode && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified} />}
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}

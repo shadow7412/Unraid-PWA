@@ -1,4 +1,4 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { requireCsrf } from "../middleware/csrf.js";
 import { writeRateLimit } from "../middleware/writeRateLimit.js";
 import { writeAuditLog } from "../services/auditLog.js";
@@ -21,6 +21,8 @@ import {
   fetchDockerIcon,
   fetchDockerLogs,
   fetchOverview,
+  fetchOverviewCore,
+  fetchOverviewDetails,
   fetchShares,
   fetchVms,
   hasWriteScopes,
@@ -315,10 +317,20 @@ apiRouter.get("/servers/status", async (_req, res) => {
   }
 });
 
-apiRouter.get("/overview", async (_req, res) => {
+// New clients bind reads to the selected profile. Legacy clients without
+// the header retain their existing API, while a switch in another tab cannot
+// be mistaken for current-profile telemetry.
+async function scopedRead<T>(req:Request,res:Response,run:()=>Promise<T>){
+  const expected=req.get("x-unraid-server-id");
+  if(expected&&(await loadServer())?.id!==expected){res.status(409).json({error:"Active server changed"});return;}
+  const value=await run();
+  if(expected&&(await loadServer())?.id!==expected){res.status(409).json({error:"Active server changed"});return;}
+  res.json(value);
+}
+
+apiRouter.get("/overview", async (req, res) => {
   try {
-    const overview = await fetchOverview();
-    res.json(overview);
+    await scopedRead(req,res,()=>req.query.part==="core"?fetchOverviewCore():req.query.part==="details"?fetchOverviewDetails() as Promise<unknown>:fetchOverview());
   } catch (error) {
     res.status(500).json({
       error: "Overview fetch failed",
@@ -351,10 +363,9 @@ apiRouter.put("/settings/app", requireCsrf, writeRateLimit, async (req, res) => 
   }
 });
 
-apiRouter.get("/array", async (_req, res) => {
+apiRouter.get("/array", async (req, res) => {
   try {
-    const array = await fetchArray();
-    res.json(array);
+    await scopedRead(req,res,fetchArray);
   } catch (error) {
     res.status(500).json({
       error: "Array fetch failed",
@@ -371,10 +382,9 @@ apiRouter.get("/array/unassigned", async (req,res) => {
   catch(error){res.status(409).json({error:"Unable to read unassigned devices",detail:toErrorDetail(error)});}
 });
 
-apiRouter.get("/docker", async (_req, res) => {
+apiRouter.get("/docker", async (req, res) => {
   try {
-    const docker = await fetchDocker();
-    res.json(docker);
+    await scopedRead(req,res,fetchDocker);
   } catch (error) {
     res.status(500).json({
       error: "Docker fetch failed",
@@ -411,10 +421,9 @@ apiRouter.get("/docker/:id/icon", async (req, res) => {
   }
 });
 
-apiRouter.get("/vms", async (_req, res) => {
+apiRouter.get("/vms", async (req, res) => {
   try {
-    const vms = await fetchVms();
-    res.json(vms);
+    await scopedRead(req,res,fetchVms);
   } catch (error) {
     res.status(500).json({
       error: "VM fetch failed",
@@ -423,10 +432,9 @@ apiRouter.get("/vms", async (_req, res) => {
   }
 });
 
-apiRouter.get("/shares", async (_req, res) => {
+apiRouter.get("/shares", async (req, res) => {
   try {
-    const shares = await fetchShares();
-    res.json(shares);
+    await scopedRead(req,res,fetchShares);
   } catch (error) {
     res.status(500).json({
       error: "Shares fetch failed",

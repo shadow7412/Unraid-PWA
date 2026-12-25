@@ -35,9 +35,15 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
   const primary=interfaces?.filter(row=>row.primary||!row.virtual)??[];
   const secondary=interfaces?.filter(row=>!row.primary&&row.virtual)??[];
   const cpu=native?.cpu;
-  const upsDevices=overview.ups.devices;
+  const upsDevices=overview.ups?.devices??[];
+  const detailState=overview.detailsState;
+  const notificationsAvailable=overview.availability?.notifications!==false;
+  const powerAvailable=overview.availability?.power!==false;
+  const dockerSummary=overview.dockerSummary??docker?.summary;
+  const vmSummary=overview.vmSummary??vms?.summary;
   return (
   <div className="overview-grid native-dashboard">
+    {detailState&&detailState!=="ready"&&<p className="dashboard-note" role="status">{detailState==="loading"?"Loading additional telemetry…":detailState==="stale"?"Additional telemetry may be stale.":"Additional telemetry unavailable."}</p>}
     <FrostedCard className="dashboard-server">
       <SectionHeader title="Server" />
       <div className="dashboard-server-identity">
@@ -63,9 +69,9 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
     <FrostedCard className="dashboard-processor">
       <SectionHeader title="Processor"/>
       <strong className="dashboard-processor-name">{shown(overview.cpuModel)}</strong>
-      <IconRow label="CPU" value={shown(overview.cpuPercent,"%")} icon={Cpu}/>
-      {Number.isFinite(overview.cpuPercent)&&<ProgressBar value={overview.cpuPercent}/>}
-      <small>{shown(overview.cpuCores)} cores / {shown(overview.cpuThreads)} threads · {overview.cpuSpeedGhz?overview.cpuSpeedGhz.toFixed(2)+" GHz":"clock unavailable"}</small>
+      <IconRow label="CPU" value={overview.availability?.cpu===false?"—":shown(overview.cpuPercent,"%")} icon={Cpu}/>
+      {overview.availability?.cpu!==false&&Number.isFinite(overview.cpuPercent)&&<ProgressBar value={overview.cpuPercent}/>}
+      <small>{shown(overview.cpuCores>0?overview.cpuCores:null)} cores / {shown(overview.cpuThreads>0?overview.cpuThreads:null)} threads · {overview.cpuSpeedGhz?overview.cpuSpeedGhz.toFixed(2)+" GHz":"clock unavailable"}</small>
       {cpu?.socket&&<IconRow label="Socket" value={cpu.socket}/>}
       {cpu?.packageTempC!=null&&<IconRow label="Package temperature" value={shown(cpu.packageTempC," °C")} icon={Thermometer}/>}
       {cpu?.logicalLoads.length ? <details className="dashboard-details">
@@ -81,8 +87,8 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
       <IconRow label="Kernel" value={shown(overview.kernelVersion)} icon={Cpu}/>
       {native?.system.architecture&&<IconRow label="Architecture" value={native.system.architecture}/>}
       {native?.system.uefi!=null&&<IconRow label="Boot mode" value={native.system.uefi?"UEFI":"Legacy"}/>}
-      <IconRow label="Memory" value={shown(overview.memoryPercent,"%")} icon={MemoryStick}/>
-      {Number.isFinite(overview.memoryPercent)&&<ProgressBar value={overview.memoryPercent}/>}
+      <IconRow label="Memory" value={overview.availability?.memory===false?"—":shown(overview.memoryPercent,"%")} icon={MemoryStick}/>
+      {overview.availability?.memory!==false&&Number.isFinite(overview.memoryPercent)&&<ProgressBar value={overview.memoryPercent}/>}
       <small>{shown(overview.memoryUsed)} / {shown(overview.memoryTotal)} used (apps)</small>
       <small>Available {shown(overview.memoryAvailable)} · Cache {shown(overview.memoryCache)} · Free {shown(overview.memoryFree)}</small>
     </FrostedCard>
@@ -106,8 +112,8 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
         {primary.map(data=><InterfaceRow key={data.name} data={data}/>)}
         {secondary.length>0&&<details className="dashboard-details"><summary>Virtual interfaces ({secondary.length})</summary>{secondary.map(data=><InterfaceRow key={data.name} data={data}/>)}</details>}
       </>}
-      {overview.accessUrls.length>0&&<details className="dashboard-details"><summary>Access URLs ({overview.accessUrls.length})</summary>
-        {overview.accessUrls.map((url,index)=><div key={url.type+url.name+index} className="list-item">
+      {(overview.accessUrls??[]).length>0&&<details className="dashboard-details"><summary>Access URLs ({(overview.accessUrls??[]).length})</summary>
+        {(overview.accessUrls??[]).map((url,index)=><div key={url.type+url.name+index} className="list-item">
           <strong>{url.type} · {url.name}</strong>
           {[...new Set([url.ipv4,url.ipv6].filter(value=>value&&value!=="-"))].map(value=><div key={value}><UrlValue value={value}/></div>)}
         </div>)}
@@ -128,7 +134,7 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
         <ProgressBar value={Math.max(0,Math.min(100,device.loadPercentage))}/>
         <div className="array-grid"><IconRow label="Input" value={shown(device.inputVoltage," V")} icon={Network}/><IconRow label="Output" value={shown(device.outputVoltage," V")} icon={Network}/></div>
       </div>)}
-      {!upsDevices.length&&cpu?.packagePowerW==null&&<small>No power telemetry available.</small>}
+      {!upsDevices.length&&cpu?.packagePowerW==null&&<small>{powerAvailable?"No power telemetry available.":"Power telemetry unavailable."}</small>}
     </FrostedCard>
 
     {native?.diskLocations!=null&&<FrostedCard className="dashboard-disk-locations">
@@ -158,13 +164,13 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
 
     <FrostedCard>
       <SectionHeader title="Containers & VMs"/>
-      <button type="button" className="dashboard-link-row" onClick={()=>onNavigate("docker")}><Boxes size={18}/> <strong>Containers</strong><span>{docker?.summary?docker.summary.running+" running / "+docker.summary.stopped+" stopped":"—"}</span></button>
-      <button type="button" className="dashboard-link-row" onClick={()=>onNavigate("vms")}><Monitor size={18}/> <strong>VMs</strong><span>{vms?.summary?vms.summary.running+" running / "+vms.summary.stopped+" stopped":"—"}</span></button>
+      <button type="button" className="dashboard-link-row" onClick={()=>onNavigate("docker")}><Boxes size={18}/> <strong>Containers</strong><span>{dockerSummary?dockerSummary.running+" running / "+dockerSummary.stopped+" stopped":"—"}</span></button>
+      <button type="button" className="dashboard-link-row" onClick={()=>onNavigate("vms")}><Monitor size={18}/> <strong>VMs</strong><span>{vmSummary?vmSummary.running+" running / "+vmSummary.stopped+" stopped":"—"}</span></button>
     </FrostedCard>
 
     <FrostedCard>
-      <SectionHeader title="Notifications" right={<BadgePill value={overview.unreadNotifications.total}/>}/>
-      <div className="array-grid">
+      <SectionHeader title="Notifications" right={notificationsAvailable?<BadgePill value={overview.unreadNotifications.total}/>:undefined}/>
+      {notificationsAvailable?<><div className="array-grid">
         <IconRow label="Alerts" value={shown(overview.unreadNotifications.alert)} icon={CircleX}/>
         <IconRow label="Warnings" value={shown(overview.unreadNotifications.warning)} icon={Thermometer}/>
         <IconRow label="Info" value={shown(overview.unreadNotifications.info)} icon={Activity}/>
@@ -173,11 +179,11 @@ export function OverviewTab({ overview, docker, vms, onNavigate, canWriteControl
         <div className="row notification-top"><div className="notification-title-wrap">
           {item.type==="alert"?<CircleX size={16} className="notification-icon alert" aria-hidden/>:item.type==="warning"?<BellRing size={16} className="notification-icon warning" aria-hidden/>:<Bell size={16} className="notification-icon info" aria-hidden/>}
           <strong>{item.title}</strong></div>
-          <button className="icon-button notification-archive" type="button" disabled={!canWriteControls||archivingNotificationId===item.id} onClick={()=>onArchiveNotification(item.id)} aria-label={"Archive notification "+item.title} title="Archive notification"><Archive size={14}/></button>
+          <button className="icon-button notification-archive" type="button" disabled={!canWriteControls||detailState==="stale"||archivingNotificationId===item.id} onClick={()=>onArchiveNotification(item.id)} aria-label={"Archive notification "+item.title} title="Archive notification"><Archive size={14}/></button>
         </div><span>{item.category} - {new Date(item.date).toLocaleDateString()}</span><p>{item.snippet}</p>
       </div>)}
       {overview.notifications.length===0&&overview.unreadNotifications.total===0&&<small>No active warnings/alerts.</small>}
-      {overview.notifications.length===0&&overview.unreadNotifications.total>0&&<small>Unread notifications exist, but details could not be loaded yet.</small>}
+      {overview.notifications.length===0&&overview.unreadNotifications.total>0&&<small>Unread notifications exist, but details could not be loaded yet.</small>}</>:<small>Notification information unavailable.</small>}
     </FrostedCard>
   </div>
   );

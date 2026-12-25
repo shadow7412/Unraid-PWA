@@ -24,6 +24,10 @@ export type UnassignedDevices = {
 
 export type Overview = {
   dashboard?: NativeDashboard;
+  detailsState?:"loading"|"ready"|"stale"|"unavailable";
+  availability?: {cpu?:boolean;memory?:boolean;notifications?:boolean;power?:boolean;accessUrls?:boolean};
+  dockerSummary?: {running:number;stopped:number} | null;
+  vmSummary?: {running:number;stopped:number} | null;
   cpuPercent: number;
   cpuModel: string;
   cpuCores: number;

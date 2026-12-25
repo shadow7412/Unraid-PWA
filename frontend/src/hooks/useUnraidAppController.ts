@@ -11,7 +11,7 @@ import type {
   VmsData,
 } from "../types";
 import { useUnraidActions } from "./useUnraidActions";
-import { useUnraidPolling } from "./useUnraidPolling";
+import { useUnraidPolling, type DataState } from "./useUnraidPolling";
 
 const DEFAULT_ACCENT_COLOR = "#ea580c";
 
@@ -35,16 +35,20 @@ export function useUnraidAppController() {
   const [serverName, setServerName] = useState("");
   const [setupDone, setSetupDone] = useState(false);
   const [configurationKnown, setConfigurationKnown] = useState(false);
-  const [offline, setOffline] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  // A newly opened installed shell may already be offline; the offline event
+  // will not fire again just because the document was reloaded. A successful
+  // live configuration probe still overrides the browser network hint.
+  const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
+  const [dataState,setDataState]=useState<DataState>("loading");
+  const [dataServerId,setDataServerId]=useState<string|null>(null);
   const [isSavingSetup, setIsSavingSetup] = useState(false);
   const [isTestingSetup, setIsTestingSetup] = useState(false);
 
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [arrayData, setArrayData] = useState<ArrayData | null>(null);
-  const [sharesData, setSharesData] = useState<SharesData | null>(null);
-  const [docker, setDocker] = useState<DockerData | null>(null);
-  const [vmsData, setVmsData] = useState<VmsData | null>(null);
+  const [overviewValue, setOverview] = useState<Overview | null>(null);
+  const [arrayValue, setArrayData] = useState<ArrayData | null>(null);
+  const [sharesValue, setSharesData] = useState<SharesData | null>(null);
+  const [dockerValue, setDocker] = useState<DockerData | null>(null);
+  const [vmsValue, setVmsData] = useState<VmsData | null>(null);
 
   const [message, setMessage] = useState("");
   const [messageVariant, setMessageVariant] = useState<"success" | "error" | undefined>(
@@ -72,13 +76,20 @@ export function useUnraidAppController() {
   const [dockerInfoOpenId, setDockerInfoOpenId] = useState<string | null>(null);
   const [vmInfoOpenId, setVmInfoOpenId] = useState<string | null>(null);
 
+  const sameProfile=dataServerId===activeServerId;
+  const overview=sameProfile?overviewValue:null;
+  const arrayData=sameProfile?arrayValue:null;
+  const sharesData=sameProfile?sharesValue:null;
+  const docker=sameProfile?dockerValue:null;
+  const vmsData=sameProfile?vmsValue:null;
+
   useUnraidPolling({
-    updateIntervalMs,
+    tab,activeServerId,setupDone,offline,updateIntervalMs,
     reloadNonce,
     setSetupDone,
     setConfigurationKnown,
     setOffline,
-    setIsLoading,
+    setDataState,setDataServerId,
     setScopeInfo,
     setCanWriteFromServer,
     setServerUrl,
@@ -93,7 +104,6 @@ export function useUnraidAppController() {
     setSharesData,
     setDocker,
     setVmsData,
-    setMessage,
   });
 
   const actions = useUnraidActions({
@@ -211,7 +221,9 @@ export function useUnraidAppController() {
     setupDone,
     configurationKnown,
     offline,
-    isLoading,
+    isLoading:dataState==="loading",
+    dataState,
+    refreshData:()=>setReloadNonce(n=>n+1),
     overview,
     arrayData,
     sharesData,

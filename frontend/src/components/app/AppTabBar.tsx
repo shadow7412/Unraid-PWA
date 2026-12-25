@@ -22,14 +22,15 @@ const TABS: Array<{ id: Tab; icon: LucideIcon }> = [
 type AppTabBarProps = {
   tab: Tab;
   terminalVisible: boolean;
+  terminalVerified:boolean;
   onChange: (tab: Tab) => void;
 };
 
-export function AppTabBar({ tab, onChange,terminalVisible }: AppTabBarProps) {
+export function AppTabBar({ tab, onChange,terminalVisible,terminalVerified }: AppTabBarProps) {
   return (
     <nav className="tabbar">
       {TABS.filter(item=>item.id!=="terminal"||terminalVisible).map((item) => (
-        <button key={item.id} className={tab === item.id ? "active" : ""} onClick={() => onChange(item.id)}>
+        <button key={item.id} className={tab === item.id ? "active" : ""} disabled={item.id==="terminal"&&!terminalVerified} title={item.id==="terminal"&&!terminalVerified?"Terminal access temporarily unavailable":undefined} onClick={() => onChange(item.id)}>
           <span className="tab-icon">
             <item.icon size={16} />
           </span>

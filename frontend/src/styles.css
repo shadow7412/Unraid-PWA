@@ -1497,3 +1497,4 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 }
 .container-tool-page .direct-terminal-screen,.container-tool-page .container-log-output { flex:1;min-height:0;height:auto;max-height:none; }
 .container-tool-page .container-tool-actions { flex:none; }
+.native-dashboard > .dashboard-note { grid-column: 1 / -1; margin: 0; }

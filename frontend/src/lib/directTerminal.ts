@@ -14,8 +14,10 @@ export function containerDigest(id: string): string | null {
 
 export async function terminalAvailability(server: ServerRecord, signal: AbortSignal): Promise<TerminalAvailability> {
   const response = await fetch("/terminal-api/status?" + new URLSearchParams({server: server.id}), {
-    credentials: "same-origin", cache: "no-store", redirect: "error", signal,
+    credentials: "same-origin", cache: "no-store", redirect: "error",
+    signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),
   });
+  if(response.status===401||response.status===403)return {host:false,container:false};
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw new Error("Terminal service unavailable");
   const data = await response.json() as Partial<TerminalAvailability>;
   return {host: data.host === true, container: data.container === true};

@@ -36,7 +36,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
       body: JSON.stringify({ themeMode: "dark", accentColor: "orange" }),
     });
   });
-  await page.route("**/api/overview", async (route) => {
+  await page.route("**/api/overview?*", async (route) => {
     await route.fulfill({
       status: 200,
       contentType: "application/json",

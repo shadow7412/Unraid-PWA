@@ -29,8 +29,15 @@ export type UnassignedDevices = {
   devices: Array<{path:string;model:string;vendor:string;size:string;interfaceType:string;health:string}>;
 };
 
+export type OverviewAvailability = {
+  cpu?: boolean; memory?: boolean; notifications?: boolean; power?: boolean; accessUrls?: boolean;
+};
+
 export type OverviewResponse = {
   dashboard?: NativeDashboard;
+  availability?: OverviewAvailability;
+  dockerSummary?: {running:number;stopped:number} | null;
+  vmSummary?: {running:number;stopped:number} | null;
   cpuPercent: number;
   cpuModel: string;
   cpuCores: number;
