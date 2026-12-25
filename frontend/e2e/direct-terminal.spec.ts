@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import {dashboardSnapshot} from "./overview-fixture";
 
 type Setup = {
   baseUrl?: string;
@@ -40,7 +41,7 @@ async function fixture(page: Page, config: Setup = {}) {
       "/api/servers/status": {configured:true,...server, id:check && config.changedServer?.() ? "other" : server.id, scopes:config.write===false?["read:docker"]:["docker:update_any"], canWrite:config.write!==false },
       "/api/servers": {activeServerId:server.id,servers:[server]},
       "/api/settings/app": {themeMode:"dark",accentColor:"orange"},
-      "/api/overview": { cpuPercent:0,memoryPercent:0,parity:{status:"unknown"},lastParityCheck:{},ups:{devices:[]},unreadNotifications:{total:0},notifications:[],accessUrls:[] },
+      "/api/overview": dashboardSnapshot({ cpuPercent:0,memoryPercent:0,parity:{status:"unknown"},lastParityCheck:{},ups:{devices:[]},unreadNotifications:{total:0},notifications:[],accessUrls:[] }),
       "/api/array":{devices:[]}, "/api/shares":{shares:[]}, "/api/vms":{vms:[]},
       "/api/docker":{summary:{running:1,stopped:0},containers:[check && config.changedContainer?.()?{...row,name:"Replacement"}:row],organizer:null,serverId:server.id},
     };

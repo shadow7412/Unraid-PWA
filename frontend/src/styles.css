@@ -1458,6 +1458,7 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .dashboard-tray > small {grid-column:1 / -1;overflow:hidden;overflow-wrap:anywhere}
 .dashboard-link-row {display:flex;align-items:center;gap:.45rem;width:100%;min-height:44px;margin:.35rem 0;border-radius:5px;background:#ffffff13;box-shadow:none;text-align:left;color:inherit}
 .dashboard-link-row span {margin-left:auto;font-weight:400;font-size:.8rem;overflow-wrap:anywhere}
+.dashboard-freshness { display: block; font-size: .72rem; opacity: .8; margin: .2rem 0 .4rem; }
 .dashboard-note {font-size:.77rem;margin-top:.55rem;opacity:.65}
 
 .array-page-grid { display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem; }

@@ -60,7 +60,7 @@ export default function App() {
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
-  const viewHasData=app.tab==="overview"?!!app.overview:app.tab==="array"?!!app.arrayData:app.tab==="shares"?!!app.sharesData:app.tab==="docker"?!!app.docker:app.tab==="vms"?!!app.vmsData:true;
+  const viewHasData=app.tab==="overview"?!!app.overview&&(!app.overview.sections||Object.values(app.overview.sections).some(section=>section.updatedAt!==null)):app.tab==="array"?!!app.arrayData:app.tab==="shares"?!!app.sharesData:app.tab==="docker"?!!app.docker:app.tab==="vms"?!!app.vmsData:true;
   const dataWrite=app.canWriteControls&&!app.offline&&app.dataState==="ready"&&viewHasData;
   const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
 
@@ -142,6 +142,8 @@ export default function App() {
         {app.setupDone && app.tab === "overview" && app.overview && (
           <OverviewTab
             overview={app.overview}
+            coresExpanded={app.coresExpanded}
+            onCoresExpandedChange={app.setCoresExpanded}
             docker={app.docker}
             vms={app.vmsData}
             onNavigate={app.setTab}

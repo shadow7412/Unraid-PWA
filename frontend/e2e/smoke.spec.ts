@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import {dashboardSnapshot} from "./overview-fixture";
 
 test("smoke: setup, open dashboard, request container restart", async ({ page }) => {
   await page.route("**/api/servers/status", async (route) => {
@@ -40,7 +41,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify({
+      body: JSON.stringify(dashboardSnapshot({
         cpuPercent: 18,
         cpuModel: "Intel Core i5",
         memoryPercent: 46,
@@ -48,7 +49,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
         memoryTotal: "62 GB",
         notifications: [],
         parity: {status:"unknown"}, lastParityCheck:{}, ups:{devices:[]}, unreadNotifications:{total:0}, accessUrls:[],
-      }),
+      })),
     });
   });
   await page.route("**/api/array", async (route) => {
