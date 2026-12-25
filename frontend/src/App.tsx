@@ -43,6 +43,18 @@ export default function App() {
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
   const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
 
+  useEffect(()=>{
+    if (!terminalMode || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    const update = () => document.documentElement.style.setProperty("--terminal-viewport-height",`${viewport.height}px`);
+    update();
+    viewport.addEventListener("resize",update);
+    return ()=>{
+      viewport.removeEventListener("resize",update);
+      document.documentElement.style.removeProperty("--terminal-viewport-height");
+    };
+  },[terminalMode]);
+
   return (
     <main className={`app theme-${app.themeMode}${terminalMode ? " app-terminal" : ""}`} style={app.appStyle}>
       <div className="gradient" />
