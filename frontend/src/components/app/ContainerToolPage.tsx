@@ -3,6 +3,7 @@ import {callApi} from "../../api";
 import type {DockerData,ServerRecord} from "../../types";
 import {ContainerLogs} from "./ContainerLogs";
 import {DirectTerminal} from "./DirectTerminal";
+import {PwaUpdateControls} from "../PwaUpdate";
 
 type Selection={server:ServerRecord;container:DockerData["containers"][number];canWrite:boolean};
 export function ContainerToolPage() {
@@ -36,6 +37,7 @@ export function ContainerToolPage() {
   },[]);
   return <main className="app app-terminal theme-dark container-tool-page"><section className="panel">
     <header className="container-tool-header"><strong>{selected?.container.name??"Container"}</strong><a href="/">Dashboard</a></header>
+    {tool!=="console"&&<PwaUpdateControls/>}
     {failed?<p role="alert">Container or session unavailable. Reopen its details from Docker.</p>:!selected?<p role="status">Checking container…</p>:
       tool==="console"?<DirectTerminal standalone initialShell={shell} server={selected.server} target={{type:"container",container:selected.container}} enabled={selected.canWrite}/>:
       <ContainerLogs standalone server={selected.server} containerId={selected.container.id} enabled/>}

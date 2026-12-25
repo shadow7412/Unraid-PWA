@@ -3,6 +3,7 @@ import type { ServerRecord } from "../../types";
 import { BadgePill } from "../BadgePill";
 import { FrostedCard } from "../FrostedCard";
 import { SectionHeader } from "../SectionHeader";
+import {PwaUpdateControls} from "../PwaUpdate";
 import { UrlValue } from "./UrlValue";
 import { SshSettingsPanel } from "./SshSettingsPanel";
 
@@ -166,6 +167,7 @@ export function SettingsDialog({
 
         <FrostedCard>
           <SectionHeader title="App settings" />
+          <PwaUpdateControls settings/>
           <div className="settings-grid">
             <label>
               Theme mode

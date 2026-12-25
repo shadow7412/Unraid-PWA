@@ -43,7 +43,16 @@ test("installed stale worker upgrades, serves current online HTML, discards prev
     await page.evaluate(async()=>{const c=await caches.open("unraid-pwa-data");await c.put("/api/servers/status",new Response('{"configured":true}'));});
     old=false;
     await page.evaluate(async()=>{await (await navigator.serviceWorker.getRegistration())?.update();}).catch(()=>{});
-    await expect(page.getByText("First run setup")).toBeVisible({timeout:15000});
+    // Legacy pages cannot display a prompt implemented in a future build.
+    // The new worker must wait until the old client exits rather than
+    // forcibly reload its possibly active terminal.
+    await expect.poll(()=>page.evaluate(async()=>!!(await navigator.serviceWorker.getRegistration())?.waiting)).toBe(true);
+    await expect(page.getByText("Old cached shell")).toBeVisible();
+    await page.goto("about:blank");
+    await expect.poll(async()=>{
+      await page.goto(origin);
+      return await page.getByText("First run setup").isVisible();
+    },{timeout:15000}).toBe(true);
     await expect.poll(()=>page.evaluate(async()=>!(await caches.keys()).includes("unraid-pwa-data")&&!(await caches.keys()).includes("unraid-pwa-pages"))).toBe(true);
     const prior=navReads;await page.reload();
     await expect(page.getByText("First run setup")).toBeVisible();
@@ -58,7 +67,8 @@ test("installed stale worker upgrades, serves current online HTML, discards prev
     await expect(page.getByText("Could not check server configuration. Retrying automatically.")).toBeVisible();
     originOffline=false;
     await context.setOffline(false);
-    await expect(page.getByText("First run setup")).toBeVisible();
+    await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(true);
+    await expect(page.getByText("First run setup")).toBeVisible({timeout:10000});
   }finally{
     await context.setOffline(false);await page.goto("about:blank").catch(()=>{});
     await new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();});

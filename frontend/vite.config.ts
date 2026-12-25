@@ -6,13 +6,13 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
       injectRegister: false,
       manifest: false,
       workbox: {
         cleanupOutdatedCaches: true,
         clientsClaim: true,
-        skipWaiting: true,
+        skipWaiting: false,
         // The precache navigation fallback previously won even online and
         // could keep an installed client on an obsolete HTML entry point.
         // Fetch the HTML from the server; cached shell is for network failure only.

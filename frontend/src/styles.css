@@ -1499,3 +1499,24 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .container-tool-page .direct-terminal-screen,.container-tool-page .container-log-output { flex:1;min-height:0;height:auto;max-height:none; }
 .container-tool-page .container-tool-actions { flex:none; }
 .native-dashboard > .dashboard-note { grid-column: 1 / -1; margin: 0; }
+
+/* The update prompt stays compact and does not cover server controls. */
+.pwa-update-notice, .pwa-update-settings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .6rem;
+}
+.pwa-update-notice {
+  padding: .6rem .8rem;
+  border: 1px solid rgba(var(--accent-rgb), .45);
+  border-radius: 5px;
+  margin-bottom: .65rem;
+}
+.pwa-update-copy { display: grid; gap: .18rem; flex: 1; min-width: 9rem; }
+.pwa-update-copy small { opacity: .8; }
+.pwa-update-notice button, .pwa-update-settings button { white-space: nowrap; }
+.pwa-update-settings { margin-bottom: .85rem; }
+.pwa-installed-build { display: grid; gap: .3rem; width: 100%; }
+.pwa-installed-build code { overflow-wrap: anywhere; user-select: text; }

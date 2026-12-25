@@ -60,7 +60,7 @@ jobs:
           E2E_BASE_URL=http://127.0.0.1:5173 npm --prefix frontend run test:e2e -- --workers=1
 
       - name: Build PWA image
-        run: docker build --tag unraid-pwa-ci .
+        run: docker build --build-arg BUILD_REVISION="${GITHUB_SHA}" --tag unraid-pwa-ci .
 
       - name: Build terminal image
         run: docker build --tag unraid-pwa-terminal-ci terminal
