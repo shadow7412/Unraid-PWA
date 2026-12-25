@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hasWriteScopes } from "./unraidClient.js";
+import { hasWriteScopes,validateDockerLogs } from "./unraidClient.js";
 
 describe("hasWriteScopes", () => {
   it("accepts explicit write-like scopes", () => {
@@ -15,5 +15,17 @@ describe("hasWriteScopes", () => {
 
   it("returns false for clearly read-only scope sets", () => {
     assert.equal(hasWriteScopes(["read:docker", "read:vms", "read:array"]), false);
+  });
+});
+
+
+describe("container logs",()=>{
+  it("accepts the exact immutable target and preserves native message text",()=>{
+    const id="docker:"+"a".repeat(64);
+    assert.deepEqual(validateDockerLogs(id,{containerId:id,lines:[{timestamp:"2026-01-01T00:00:00Z",message:"<literal>"}],cursor:"ignored"}),{containerId:id,lines:[{timestamp:"2026-01-01T00:00:00Z",message:"<literal>"}]});
+  });
+  it("rejects cross-target responses and malformed content",()=>{
+    assert.throws(()=>validateDockerLogs("wanted",{containerId:"other",lines:[]}));
+    assert.throws(()=>validateDockerLogs("wanted",{containerId:"wanted",lines:[{message:42}]}));
   });
 });

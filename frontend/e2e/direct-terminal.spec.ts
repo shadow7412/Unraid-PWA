@@ -10,15 +10,17 @@ type Setup = {
   changedContainer?: () => boolean;
   redirect?: boolean;
   initialSshConfigured?: boolean;
+  allTabs?:boolean;
 };
 async function fixture(page: Page, config: Setup = {}) {
   const baseUrl = config.baseUrl ?? "http://internal.example.test:8000";
   const recorded: string[] = [];
+  const routes=config.allTabs?page.context():page;
   const row = { id:"a".repeat(64), name:config.name ?? "Exact_Container", status:config.status ?? "running",
     stateLabel:"RUNNING", image:"example/demo:stable", iconUrl:"", network:"bridge", endpoint:"https://untrusted.example.test",
     ports:"-",createdAt:"-",autoStart:true };
   const server = { id:"demo",name:"Demo", baseUrl, accentColor:"orange", trustSelfSigned:false, createdAt:"-" };
-  await page.route("**/api/**", async route => {
+  await routes.route("**/api/**", async route => {
     const url=new URL(route.request().url());
     const check = url.searchParams.has("terminalCheck");
     if (check && config.logout?.()) {
@@ -28,6 +30,11 @@ async function fixture(page: Page, config: Setup = {}) {
     if (check && config.redirect) {
       await route.fulfill({status:302,headers:{location:"https://auth.example.test/login"}});
       return;
+    }
+    if(url.pathname.endsWith("/logs")){
+      expect(route.request().headers()["x-unraid-server-id"]).toBe(server.id);
+      recorded.push("logs:"+url.pathname);
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({containerId:row.id,lines:[{timestamp:"2026-01-01T00:00:00Z",message:"fixture log <script>literal text</script>"}]})}); return;
     }
     const payloads:Record<string,unknown> = {
       "/api/servers/status": {configured:true,...server, id:check && config.changedServer?.() ? "other" : server.id, scopes:config.write===false?["read:docker"]:["docker:update_any"], canWrite:config.write!==false },
@@ -42,10 +49,10 @@ async function fixture(page: Page, config: Setup = {}) {
   let sshConfigured=config.initialSshConfigured!==false;
   let hostEnabled=sshConfigured;
   let savedSettings={configured:true,host:"internal.example.test",port:22,username:"owner",fingerprint:"SHA256:fixture",allowHost:true};
-  await page.route("**/terminal-api/status?*",route=>route.fulfill({
+  await routes.route("**/terminal-api/status?*",route=>route.fulfill({
     status:200,contentType:"application/json",body:JSON.stringify({host:hostEnabled,container:sshConfigured}),
   }));
-  await page.route("**/terminal-api/settings?*",async route=>{
+  await routes.route("**/terminal-api/settings?*",async route=>{
     const method=route.request().method();
     if(method==="PUT"){
       const {privateKey,...settings}=route.request().postDataJSON();
@@ -55,7 +62,7 @@ async function fixture(page: Page, config: Setup = {}) {
     }else if(method==="DELETE"){sshConfigured=false;hostEnabled=false;}
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(sshConfigured?savedSettings:{configured:false})});
   });
-  await page.routeWebSocket("**/terminal-api/ws?*",ws=>{
+  await routes.routeWebSocket("**/terminal-api/ws?*",ws=>{
     recorded.push(ws.url());
     ws.send(JSON.stringify({type:"ready"}));
     ws.send(Buffer.from("fixture prompt> "));
@@ -64,7 +71,7 @@ async function fixture(page: Page, config: Setup = {}) {
     });
     ws.onClose(()=>recorded.push("closed"));
   });
-  await page.route("https://auth.example.test/**",route=>route.abort());
+  await routes.route("https://auth.example.test/**",route=>route.abort());
   await page.goto("/");
   await expect(page.getByRole("button",{name:"Docker",exact:true})).toBeVisible();
   return recorded;
@@ -111,8 +118,8 @@ test("container console is scoped to exact immutable selected ID and closes on e
   await page.getByRole("button",{name:"Docker",exact:true}).click();
   await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
   const dialog=page.getByRole("dialog",{name:"Docker details"});
-  await expect(dialog.getByText(/Run an interactive shell inside/)).toContainText("Exact_Container");
-  await dialog.getByRole("button",{name:"Open console"}).click();
+  await expect(dialog.getByText("Container console",{exact:true})).toBeVisible();
+  await dialog.getByRole("link",{name:"sh",exact:true}).click();
   await expect(dialog.getByRole("button",{name:"Disconnect"})).toBeVisible();
   expect(recorded[0]).toContain("target=container&id="+"a".repeat(64)+"&shell=sh");
   await dialog.getByRole("button",{name:"Close docker details dialog"}).click();
@@ -141,12 +148,12 @@ test("read-only and stopped containers are not offered; changed identities never
   await fixture(page,{status:"stopped"});
   await page.getByRole("button",{name:"Docker",exact:true}).click();
   await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
-  await expect(page.getByRole("button",{name:"Open console"})).toBeDisabled();
+  await expect(page.getByRole("button",{name:"sh",exact:true})).toBeDisabled();
   await page.unrouteAll();
   const recorded=await fixture(page,{changedContainer:()=>true});
   await page.getByRole("button",{name:"Docker",exact:true}).click();
   await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
-  await page.getByRole("button",{name:"Open console"}).click();
+  await page.getByRole("link",{name:"sh",exact:true}).click();
   await expect(page.getByRole("alert")).toContainText("Cannot open terminal");
   expect(recorded).toEqual([]);
 });
@@ -169,7 +176,7 @@ test("terminal controls appear only after settings save; saved key is write-only
   await page.getByRole("button",{name:"Close settings dialog"}).click();
   await expect(page.getByRole("button",{name:"Terminal",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
-  await expect(page.getByRole("button",{name:"Open console"})).toBeVisible();
+  await expect(page.getByRole("link",{name:"sh",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Close docker details dialog"}).click();
   await page.getByRole("button",{name:/settings/i}).click();
   await page.getByText("SSH terminal settings",{exact:true}).click();
@@ -262,4 +269,58 @@ test("install manifest loads the existing auth cookie and provides standalone ra
     },icon.src);
     expect(dimensions).toEqual([n,n]);
   }
+});
+
+test("shell links open inline normally, split into a separate session on middle-click, and pop out closes inline",async({page,context})=>{
+  const recorded=await fixture(page,{allTabs:true});
+  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
+  const sh=page.getByRole("link",{name:"sh",exact:true}), bash=page.getByRole("link",{name:"bash",exact:true});
+  await expect(sh).toBeVisible();await expect(bash).toBeVisible();
+  if(process.env.CONTAINER_TOOL_SCREENSHOT_DIR)await page.screenshot({path:process.env.CONTAINER_TOOL_SCREENSHOT_DIR+"/console-buttons.png"});
+  const newPage=context.waitForEvent("page");
+  await bash.click({button:"middle"});
+  const popup=await newPage;
+  await expect(popup.getByLabel("Interactive terminal")).toBeVisible();
+  await expect.poll(()=>recorded.filter(r=>r.includes("shell=bash")).length).toBe(1);
+  await expect(page.getByLabel("Interactive terminal")).toHaveCount(0);
+  await popup.close();
+  await expect.poll(()=>recorded.filter(r=>r==="closed").length).toBe(1);
+  await sh.click();
+  await expect(page.getByLabel("Interactive terminal")).toBeVisible();
+  const popped=context.waitForEvent("page");
+  await page.getByRole("link",{name:"Pop out",exact:true}).click();
+  const pop=await popped;
+  await expect(pop.getByLabel("Interactive terminal")).toBeVisible();
+  await expect(page.getByLabel("Interactive terminal")).toHaveCount(0);
+  await expect.poll(()=>recorded.filter(r=>r==="closed").length).toBe(2);
+  await pop.close();
+  await expect.poll(()=>recorded.filter(r=>r==="closed").length).toBe(3);
+});
+
+test("logs are live, literal, request-scoped, and close or pop out",async({page,context})=>{
+  const recorded=await fixture(page,{allTabs:true,write:false});
+  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
+  await expect(page.getByLabel("Container log output")).toHaveCount(0);
+  await expect.poll(()=>recorded.filter(r=>r.startsWith("logs:")).length).toBe(0);
+  await page.getByRole("link",{name:"View logs"}).click();
+  await expect(page.getByLabel("Container log output")).toContainText("fixture log <script>literal text</script>");
+  await expect(page.getByLabel("Container log output").locator("script")).toHaveCount(0);
+  const newPage=context.waitForEvent("page");
+  await page.getByRole("link",{name:"Pop out logs"}).click();
+  const popup=await newPage;
+  await expect(popup.getByLabel("Container log output")).toContainText("fixture log");
+  if(process.env.CONTAINER_TOOL_SCREENSHOT_DIR)await popup.screenshot({path:process.env.CONTAINER_TOOL_SCREENSHOT_DIR+"/logs-popout.png"});
+  await expect(page.getByLabel("Container log output")).toHaveCount(0);
+  await popup.close();
+  const previous=recorded.filter(r=>r.startsWith("logs:")).length;
+  await page.waitForTimeout(2300);
+  expect(recorded.filter(r=>r.startsWith("logs:")).length).toBe(previous);
+  const wrong=context.waitForEvent("page");
+  await page.evaluate(()=>window.open("/container-tool?server=wrong&container="+ "a".repeat(64)+"&tool=logs","_blank"));
+  const invalid=await wrong;
+  await expect(invalid.getByRole("alert")).toContainText("Container or session unavailable");
+  expect(recorded.filter(r=>r.startsWith("logs:")).length).toBe(previous);
+  await invalid.close();
 });

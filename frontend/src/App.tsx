@@ -164,6 +164,7 @@ export default function App() {
             activeServerBaseUrl={app.activeServer?.baseUrl}
             nativeServer={app.activeServer}
             consoleVisible={consoleVisible}
+            logsEnabled={!app.offline && app.docker?.serverId === app.activeServerId}
             nativeConsoleEnabled={!app.offline && app.canWriteControls && app.docker?.serverId === app.activeServerId}
             canWriteControls={app.canWriteControls}
             onClose={() => app.setDockerInfoOpenId(null)}
