@@ -73,6 +73,8 @@ export default function App() {
           onOpenSettings={() => app.setSettingsOpen(true)}
         />}
 
+        {!terminalMode && app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
+
         {!app.configurationKnown && (
           <FrostedCard>
             <SectionHeader title={app.offline ? "Unable to connect" : "Connecting to Unraid"} />
@@ -241,7 +243,7 @@ export default function App() {
           onUpdateIntervalChange={app.setUpdateIntervalMs}
         />
 
-        {app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
+        {terminalMode && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}

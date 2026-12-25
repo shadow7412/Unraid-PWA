@@ -112,13 +112,14 @@ export type ArrayResponse = {
 };
 
 export type DockerOrganizerNode =
-  | { type: "folder"; id: string; name: string; children: DockerOrganizerNode[] }
+  | { type: "folder"; id: string; name: string; iconUrl?: string; children: DockerOrganizerNode[] }
   | { type: "container"; containerId: string };
 
 export type DockerResponse = {
   serverId?: string;
   summary: { running: number; stopped: number };
   organizer?: DockerOrganizerNode[] | null;
+  organizerSource?: "native" | "legacy" | "flat";
   containers: Array<{
     id: string;
     name: string;

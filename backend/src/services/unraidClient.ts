@@ -9,6 +9,7 @@ import type {
   VmsResponse,
 } from "../types/api.js";
 import { mapArray, mapDocker, mapOverview, mapVms } from "./mappers.js";
+import { withLegacyFolderView } from "./legacyFolderView.js";
 
 type GqlPayload<T> = { data?: T; errors?: Array<{ message: string }> };
 type RawResponse = { statusCode: number; headers: IncomingHttpHeaders; body: Buffer };
@@ -380,7 +381,7 @@ export async function fetchDocker(): Promise<DockerResponse> {
   for (const query of queries) {
     try {
       const data = await gqlRequest<unknown>(query, {}, server);
-      return { ...mapDocker(data, await organizer), serverId: server.id };
+      return { ...await withLegacyFolderView(mapDocker(data, await organizer), data, server.id), serverId: server.id };
     } catch (error) {
       lastError = error;
     }

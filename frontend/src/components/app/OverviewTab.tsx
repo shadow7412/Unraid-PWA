@@ -36,8 +36,8 @@ export function OverviewTab({
   onArchiveNotification,
 }: OverviewTabProps) {
   return (
-    <>
-      <FrostedCard>
+    <div className="overview-grid">
+      <FrostedCard className="overview-usage">
         <SectionHeader title="Usage" />
         <IconRow label="CPU" value={`${overview.cpuPercent}%`} icon={Cpu} />
         <ProgressBar value={overview.cpuPercent} />
@@ -211,6 +211,6 @@ export function OverviewTab({
         ))}
         {overview.accessUrls.length === 0 && <small>No access URLs available.</small>}
       </FrostedCard>
-    </>
+    </div>
   );
 }

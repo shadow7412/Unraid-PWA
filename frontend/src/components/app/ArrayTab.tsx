@@ -72,8 +72,8 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
   }, [poolDisks]);
 
   return (
-    <>
-      <FrostedCard>
+    <div className="array-page-grid">
+      <FrostedCard className="array-overview">
         <SectionHeader title="Array Overview" right={<BadgePill value={arrayData.devices.length} />} />
         <div className="array-grid">
           <IconRow label="State" value={arrayData.state} icon={HardDrive} />
@@ -110,7 +110,7 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
         {parityDisks.length === 0 && <small>No parity disks detected.</small>}
       </FrostedCard>
 
-      <FrostedCard>
+      <FrostedCard className="array-disks">
         <SectionHeader title="Array disks" right={<BadgePill value={arrayDisks.length} />} />
         {arrayDisks.map((device, index) => (
           <div key={device.id} className="list-item">
@@ -168,6 +168,6 @@ export function ArrayTab({ arrayData, canWriteControls, onRequestArrayAction }: 
         })}
         {poolDisks.length === 0 && <small>No pool disks detected.</small>}
       </FrostedCard>
-    </>
+    </div>
   );
 }

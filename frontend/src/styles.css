@@ -290,10 +290,15 @@ button.server-switcher-item.active {
   background: #33415522;
 }
 
-.circle-button {
+button.circle-button {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  padding: 0;
   border-radius: 999px;
-  padding: 0.42rem 0.62rem;
-  min-width: 40px;
   border: 1px solid #ffffff2e;
   background: #ffffff1a;
   font-size: 0.95rem;
@@ -309,7 +314,7 @@ button.server-switcher-item.active {
   background: linear-gradient(180deg, #ffffff22, #ffffff14);
   box-shadow: 0 18px 38px #0000005f, inset 0 1px 0 #ffffff2a;
   backdrop-filter: blur(14px) saturate(130%);
-  border-radius: 15px;
+  border-radius: 5px;
   animation: cardIn 220ms ease;
 }
 
@@ -1154,7 +1159,7 @@ button.dialog-close-icon:hover {
 }
 .docker-summary .icon-row { margin: 0.3rem 0 0; }
 .docker-list { display: grid; gap: 0.32rem; margin-top: 0.45rem; }
-.docker-list .docker-container-card { margin-top: 0; padding: 0.4rem 0.55rem; border-radius: 10px; }
+.docker-list .docker-container-card { margin-top: 0; padding: 0.4rem 0.55rem; border-radius: 5px; }
 .docker-list .row { gap: 0.35rem; }
 .docker-list .docker-title { gap: 0.4rem; }
 .docker-list .docker-title h3 { font-size: 0.98rem; }
@@ -1167,7 +1172,7 @@ button.docker-folder-toggle {
   align-items: center;
   min-height: 44px;
   padding: 0.4rem 0.6rem;
-  border-radius: 10px;
+  border-radius: 5px;
   background: rgba(var(--accent-rgb), 0.15);
   border: 1px solid rgba(var(--accent-rgb), 0.38);
   text-transform: none;
@@ -1337,3 +1342,103 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
     border-color: #d5bdff;
   }
 }
+
+
+/* The broad desktop workspace is not a scaled-up mobile viewport.
+   Desktop navigation is at the top; the touch/terminal footer is unchanged. */
+.tabbar { z-index: 60; }
+.overview-grid, .array-page-grid, .shares-grid { min-width: 0; }
+@media (min-width: 740px) {
+  .app:not(.app-terminal) .panel {
+    max-width: none;
+    padding-bottom: calc(5rem + var(--safe-bottom));
+  }
+  .overview-grid, .shares-grid, .array-page-grid {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: .65rem;
+  }
+  .overview-grid > .card, .shares-grid > .card, .array-page-grid > .card {
+    min-width: 0;
+    margin: 0;
+  }
+  .array-overview { grid-column: 1 / -1; }
+}
+@media (min-width: 940px) and (hover: hover) and (pointer: fine) {
+  .app:not(.app-terminal) {
+    padding-inline: clamp(.9rem, 1.5vw, 2rem);
+  }
+  .app:not(.app-terminal) .panel { padding-bottom: 1rem; }
+  .app:not(.app-terminal) .header {
+    justify-content: flex-start;
+    min-height: 50px;
+  }
+  .app:not(.app-terminal) .header-title-stack { justify-items: start; }
+  .app:not(.app-terminal) .header h1 { text-align: left; }
+  .app:not(.app-terminal) .tabbar {
+    position: sticky;
+    top: .5rem;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    width: 100%;
+    max-width: none;
+    border-radius: 5px;
+    gap: .25rem;
+    padding: .3rem;
+    margin-bottom: .65rem;
+  }
+  .app:not(.app-terminal) .tabbar button {
+    flex: 0 1 auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: .4rem;
+    min-width: 5.8rem;
+    padding: .45rem .8rem;
+    border-radius: 5px;
+  }
+  .app:not(.app-terminal) .tabbar .tab-label { font-size: .82rem; }
+  .app:not(.app-terminal) .tabbar .tab-icon {
+    border: 0;
+    background: transparent;
+  }
+  .overview-grid .card { padding: .65rem .8rem; }
+  .overview-grid .icon-row { margin: .45rem 0; font-size: .9rem; }
+  .overview-grid .section-header h2 { font-size: 1.04rem; }
+  .overview-grid .list-item, .overview-grid .notification {
+    overflow-wrap: anywhere;
+  }
+  .docker-overview {
+    display: grid;
+    grid-template-columns: auto minmax(12rem, 1fr) minmax(14rem, auto);
+    gap: .8rem;
+    align-items: center;
+  }
+  .docker-overview .search-inline-label { margin: 0; }
+  .docker-overview .docker-summary .icon-row { margin: 0; }
+  .docker-list .docker-container-card {
+    display: grid;
+    grid-template-columns: minmax(12rem, 32%) minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: .45rem .85rem;
+    min-height: 44px;
+  }
+  .docker-list .docker-container-card > .row { display: contents; }
+  .docker-list .docker-title { grid-column: 1; grid-row: 1; }
+  .docker-list .docker-image { grid-column: 2; grid-row: 1; margin: 0; }
+  .docker-list .docker-card-actions { grid-column: 3; grid-row: 1; }
+}
+@media (min-width: 1100px) {
+  .overview-grid, .shares-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .array-page-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+  .array-disks { grid-row: span 2; }
+  .array-disks .array-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 1700px) {
+  .overview-grid, .shares-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+.overview-usage > small { display: block; }
