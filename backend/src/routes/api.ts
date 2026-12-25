@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { requireCsrf } from "../middleware/csrf.js";
 import { writeRateLimit } from "../middleware/writeRateLimit.js";
 import { writeAuditLog } from "../services/auditLog.js";
-import { readProgressiveOverview,invalidateProgressiveNotifications,forgetProgressiveOverview } from "../services/progressiveOverview.js";
+import { readProgressiveOverview,readCompatibleOverview,hasCurrentProgressiveNotification,invalidateProgressiveNotifications,forgetProgressiveOverview } from "../services/progressiveOverview.js";
 import {
   deleteServer,
   getAppSettings,
@@ -21,9 +21,6 @@ import {
   fetchDocker,
   fetchDockerIcon,
   fetchDockerLogs,
-  fetchOverview,
-  fetchOverviewCore,
-  fetchOverviewDetails,
   fetchShares,
   fetchVms,
   hasWriteScopes,
@@ -333,16 +330,22 @@ async function scopedRead<T>(req:Request,res:Response,run:()=>Promise<T>){
 
 apiRouter.get("/overview", async (req, res) => {
   try {
+    const server=await loadServer();
+    if(!server){res.status(409).json({error:"Server not configured"});return;}
+    const expected=req.get("x-unraid-server-id");
+    if(expected&&server.id!==expected){res.status(409).json({error:"Active server changed"});return;}
+    res.setHeader("Cache-Control","no-store");
     if(req.query.part==="progressive"){
-      const server=await loadServer();
-      if(!server){res.status(409).json({error:"Server not configured"});return;}
-      const expected=req.get("x-unraid-server-id");
-      if(expected&&server.id!==expected){res.status(409).json({error:"Active server changed"});return;}
-      res.setHeader("Cache-Control","no-store");
       res.json(readProgressiveOverview(server,req.query.intervalMs,req.query.cores==="1"));
       return;
     }
-    await scopedRead(req,res,()=>req.query.part==="core"?fetchOverviewCore():req.query.part==="details"?fetchOverviewDetails() as Promise<unknown>:fetchOverview());
+    const part=req.query.part==="core"?"core":req.query.part==="details"?"details":"full";
+    const result=readCompatibleOverview(server,part,req.query.intervalMs);
+    if(!result.overview){
+      res.status(503).json({error:"Native telemetry not yet available; retry",...result.metadata});
+      return;
+    }
+    res.json(result.overview);
   } catch (error) {
     res.status(500).json({
       error: "Overview fetch failed",
@@ -472,6 +475,12 @@ apiRouter.post(
       if(!profile){res.status(409).json({error:"Server not configured"});return;}
       const expected=req.get("x-unraid-server-id");
       if(expected&&expected!==profile.id){res.status(409).json({error:"Active server changed"});return;}
+      if(!hasCurrentProgressiveNotification(profile,notificationId)){
+        res.status(409).json({error:"Notification data is stale or unavailable; refresh before archiving."});return;
+      }
+      // Invalidate before queuing the write to prevent duplicate old-client
+      // actions and discard any pre-write notification refresh in flight.
+      invalidateProgressiveNotifications(profile.id);
       await runAuditedAction({
         action: "notification:archive",
         target: notificationId,
