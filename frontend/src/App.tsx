@@ -73,6 +73,8 @@ export default function App() {
           onOpenSettings={() => app.setSettingsOpen(true)}
         />}
 
+        {!terminalMode && app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
+
         {!app.configurationKnown && (
           <FrostedCard>
             <SectionHeader title={app.offline ? "Unable to connect" : "Connecting to Unraid"} />
@@ -117,6 +119,9 @@ export default function App() {
         {app.setupDone && app.tab === "overview" && app.overview && !app.isLoading && (
           <OverviewTab
             overview={app.overview}
+            docker={app.docker}
+            vms={app.vmsData}
+            onNavigate={app.setTab}
             canWriteControls={app.canWriteControls}
             archivingNotificationId={app.archivingNotificationId}
             onArchiveNotification={(notificationId) => {
@@ -128,6 +133,7 @@ export default function App() {
         {app.setupDone && app.tab === "array" && app.arrayData && (
           <ArrayTab
             arrayData={app.arrayData}
+            activeServerId={app.activeServerId}
             canWriteControls={app.canWriteControls}
             onRequestArrayAction={(action) => app.setPendingAction({ target: "array", action })}
           />
@@ -241,7 +247,7 @@ export default function App() {
           onUpdateIntervalChange={app.setUpdateIntervalMs}
         />
 
-        {app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
+        {terminalMode && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} />}
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}

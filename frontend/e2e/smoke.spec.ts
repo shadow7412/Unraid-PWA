@@ -103,7 +103,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
   await page.goto("/");
 
   // Dashboard visible
-  await expect(page.getByRole("heading", {name:"Usage",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading", {name:"Processor",exact:true})).toBeVisible();
   await page.getByRole("button", { name: /docker/i }).first().click();
   await expect(page.getByText("Docker Overview")).toBeVisible();
 

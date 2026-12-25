@@ -11,7 +11,7 @@ type SharesTabProps = {
 
 export function SharesTab({ shares }: SharesTabProps) {
   return (
-    <>
+    <div className="shares-grid">
       {shares.map((share) => (
         <FrostedCard key={share.id}>
           <div className="row">
@@ -25,6 +25,6 @@ export function SharesTab({ shares }: SharesTabProps) {
           <ProgressBar value={share.usagePercent} />
         </FrostedCard>
       ))}
-    </>
+    </div>
   );
 }

@@ -1,6 +1,29 @@
 export type Tab = "overview" | "array" | "shares" | "docker" | "vms" | "terminal";
 
+export type DiskLocationGroup = {
+  id: string; name: string; columns: number | null; rows: number | null;
+  trays: Array<{ tray: number; device: string; model: string; status: string }>;
+};
+
+export type NativeDashboard = {
+  caseImage: string | null;
+  system: { manufacturer: string; model: string; version: string; architecture: string; uefi: boolean | null };
+  board: { version: string; memorySlots: number | null; maximumMemory: string };
+  cpu: { socket: string; minGhz: number | null; maxGhz: number | null; logicalLoads: Array<number | null>; packagePowerW: number | null; packageTempC: number | null };
+  interfaces: Array<{ name: string; description: string; speedMbps: number | null; mtu: number | null; duplex: string; state: string; virtual: boolean; primary: boolean; ipv4: string[] }> | null;
+  gpu: Array<{id:string;vendor:string;type:string;product:string}> | null;
+  apiIdentity: string;
+  diskLocations: DiskLocationGroup[] | null;
+};
+
+export type UnassignedDevices = {
+  serverId: string;
+  source: "plugin" | "api" | "unavailable";
+  devices: Array<{path:string;model:string;vendor:string;size:string;interfaceType:string;health:string}>;
+};
+
 export type Overview = {
+  dashboard?: NativeDashboard;
   cpuPercent: number;
   cpuModel: string;
   cpuCores: number;
@@ -90,6 +113,8 @@ export type ArrayData = {
   };
   devices: Array<{
     id: string;
+    name?: string;
+    device?: string;
     role: string;
     diskType: "array" | "pool";
     isParity: boolean;
@@ -105,13 +130,14 @@ export type ArrayData = {
 };
 
 export type DockerOrganizerNode =
-  | { type: "folder"; id: string; name: string; children: DockerOrganizerNode[] }
+  | { type: "folder"; id: string; name: string; iconUrl?: string; children: DockerOrganizerNode[] }
   | { type: "container"; containerId: string };
 
 export type DockerData = {
   serverId?: string;
   summary: { running: number; stopped: number };
   organizer?: DockerOrganizerNode[] | null;
+  organizerSource?: "native" | "legacy" | "flat";
   containers: Array<{
     id: string;
     name: string;

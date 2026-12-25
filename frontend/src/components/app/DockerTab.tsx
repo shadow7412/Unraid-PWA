@@ -55,7 +55,7 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
               })}
             >
               <Chevron size={18} aria-hidden="true" />
-              <Folder size={18} aria-hidden="true" />
+              {item.iconUrl ? <DockerLogo name={item.name} iconUrl={item.iconUrl} /> : <Folder size={18} aria-hidden="true" />}
               <span className="docker-folder-name">{item.name}</span>
               <span className="docker-folder-count" title={`${stopped} stopped${other ? `, ${other} other` : ""}`}>
                 {running}/{descendants.length} running
@@ -131,6 +131,8 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
           <IconRow label="Stopped" value={`${docker?.summary.stopped ?? 0}`} icon={CircleX} />
         </div>
       </FrostedCard>
+      {docker?.organizerSource === "flat" && <p className="docker-search-count">No folder groups supplied by this server.</p>}
+      {docker?.organizerSource === "legacy" && <p className="docker-search-count">FolderView layout · read-only organization</p>}
       {searching && <p className="docker-search-count">{countDockerOrganizer(nodes)} results · matching folders open automatically</p>}
       <div className="docker-list">
         {renderNodes(nodes)}
