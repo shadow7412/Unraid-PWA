@@ -119,3 +119,22 @@ shell until the actual integration passes.
 Official Authelia reference:
 [NGINX integration](https://www.authelia.com/integration/proxies/nginx/) and
 [trusted header SSO](https://www.authelia.com/integration/trusted-header-sso/introduction/).
+
+## Container tools
+
+Choose sh (primary) or bash to start a container console inline. These are
+real same-origin links: middle-click, open in new tab, or Pop out opens the
+focused container view. Normal Pop out closes the original inline session;
+intentional independent tabs have separate sessions. The URL contains only
+profile and container identifiers and an allowlisted shell, never credentials.
+Every new tab resolves the current profile and exact container before
+requesting the same independently authorized broker WebSocket.
+
+Container logs use the existing authenticated BFF, not SSH or Docker socket
+access. Keep the BFF private behind the same Authelia protection. Reads require
+the same-site CSRF cookie/header, an exact active profile and container ID,
+and the configured Unraid API key's Docker READ permission. The response is
+a recent 500-line window (to bound transfers and memory for noisy containers)
+refreshed every two seconds only while the view is open. Logs are rendered as
+literal text and never written to the app's offline cache or browser storage.
+The UI reports errors without exposing upstream exception details.

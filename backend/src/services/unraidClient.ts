@@ -377,6 +377,37 @@ export async function fetchUnassigned(expectedServerId: string): Promise<Unassig
   return mapUnassigned(server.id,data,plugin);
 }
 
+// Scope every read to the selected profile and exact native container ID.
+export async function fetchDockerLogs(expectedServerId: string, id: string) {
+  const server = await loadServer();
+  if (!server || server.id !== expectedServerId) throw new Error("Active server changed.");
+  const data = await gqlRequest<{docker?: {logs?: unknown}}>(
+    "query DockerLogs($id: PrefixedID!, $tail: Int) { docker { logs(id: $id, tail: $tail) { containerId lines { timestamp message } cursor } } }",
+    { id, tail: 500 }, server,
+  );
+  // The bounded recent window avoids unbounded memory and transport consumption
+  // on noisy production containers. Never cache or persist its contents.
+  const result = validateDockerLogs(id, data.docker?.logs);
+  const current = await loadServer();
+  if (!current || current.id !== server.id || current.baseUrl !== server.baseUrl || current.apiKey !== server.apiKey) {
+    throw new Error("Active server changed.");
+  }
+  return result;
+}
+
+export function validateDockerLogs(id: string, value: unknown): {containerId:string;lines:{timestamp:string|null;message:string}[]} {
+  if (!value || typeof value !== "object") throw new Error("Logs unavailable.");
+  const result = value as {containerId?:unknown;lines?:unknown};
+  if (result.containerId !== id || !Array.isArray(result.lines)) throw new Error("Log identity mismatch.");
+  const lines = result.lines.map((line:unknown) => {
+    if (!line || typeof line !== "object") throw new Error("Invalid log line.");
+    const {timestamp, message} = line as {timestamp?:unknown;message?:unknown};
+    if (typeof message !== "string" || (timestamp != null && typeof timestamp !== "string")) throw new Error("Invalid log line.");
+    return {timestamp:typeof timestamp === "string" ? timestamp : null,message};
+  });
+  return {containerId:id,lines};
+}
+
 export async function fetchDocker(): Promise<DockerResponse> {
   const server = await loadServer();
   if (!server) throw new Error("Server not configured yet.");

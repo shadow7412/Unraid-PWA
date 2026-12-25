@@ -1,20 +1,23 @@
-import { Terminal as TerminalIcon } from "lucide-react";
+import { ExternalLink, Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { disableTerminalCorrections, terminalModifiedInput, type TerminalModifiers } from "../../lib/terminalInput";
+import {containerToolUrl,ordinaryClick,type Shell} from "../../lib/containerTool";
 import type { ServerRecord } from "../../types";
 import { containerDigest, terminalAvailability, terminalSocketUrl, verifyTerminalTarget, type TerminalTarget } from "../../lib/directTerminal";
 
-export function DirectTerminal({ server, target, enabled }: {
+export function DirectTerminal({ server, target, enabled, standalone=false, initialShell }: {
   server: ServerRecord | null;
   target: TerminalTarget;
   enabled: boolean;
+  standalone?:boolean;
+  initialShell?:Shell;
 }) {
   const [available, setAvailable] = useState(false);
   const [checking, setChecking] = useState(true);
   const [opening, setOpening] = useState(false);
   const [connected, setConnected] = useState(false);
   const [message, setMessage] = useState("");
-  const [shell, setShell] = useState<"sh" | "bash">("sh");
+  const [shell, setShell] = useState<Shell>("sh");
   const [socketUrl, setSocketUrl] = useState<string | null>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
   const [modifiers, setModifiers] = useState<TerminalModifiers>({ctrl:false,alt:false});
@@ -50,18 +53,19 @@ export function DirectTerminal({ server, target, enabled }: {
     return () => { controller.abort(); pending.current?.abort(); };
   }, [scope, enabled, valid, target.type]);
 
-  async function open() {
+  async function open(chosenShell:Shell = "sh") {
     if (!server || !enabled || !valid || !available || opening || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
     setOpening(true);
+    setShell(chosenShell);
     setMessage("");
     try {
       await verifyTerminalTarget(server, target, controller.signal);
       const current = await terminalAvailability(server, controller.signal);
       if (!current[target.type]) throw new Error("Terminal permission changed");
       if (!controller.signal.aborted && latest.current.scope === scope && latest.current.enabled) {
-        setSocketUrl(terminalSocketUrl(server, target, shell));
+        setSocketUrl(terminalSocketUrl(server, target, chosenShell));
       }
     } catch {
       if (!controller.signal.aborted) setMessage("Cannot open terminal. Check your session, server, or container state.");
@@ -75,8 +79,8 @@ export function DirectTerminal({ server, target, enabled }: {
   // Keep the same fresh identity/authorization checks; never reconnect after an
   // error until the owner leaves and re-enters the tab.
   useEffect(() => {
-    if (target.type === "host" && enabled && valid && available && !opening && !socketUrl) void open();
-  }, [scope, enabled, valid, available, target.type]);
+    if ((target.type === "host" || (standalone && initialShell)) && enabled && valid && available && !opening && !socketUrl) void open(initialShell);
+  }, [scope, enabled, valid, available, target.type, standalone, initialShell]);
 
   useEffect(() => {
     if (!socketUrl || !terminalRef.current) return;
@@ -158,18 +162,23 @@ export function DirectTerminal({ server, target, enabled }: {
     return () => { disposed = true; clean(); };
   }, [socketUrl]);
 
-  return <section className={`native-terminal-handoff direct-terminal${container ? "" : " host-terminal"}`}>
+  return <section className={`native-terminal-handoff direct-terminal${container ? "" : " host-terminal"}${standalone ? " standalone-terminal" : ""}`}>
     {container && <>
       <h3><TerminalIcon size={18} aria-hidden="true"/>Container console</h3>
-      <p>Run an interactive shell inside <strong>{container.name}</strong>.</p>
+
     </>}
     {!enabled && <small role="status">Unavailable while offline or read-only.</small>}
     {!valid && <small role="status">Console requires a running container and its full ID.</small>}
     {enabled && valid && checking && <small role="status">Checking terminal access…</small>}
     {enabled && valid && !checking && !available && <small role="status">Terminal service not configured for this server or access denied.</small>}
-    {container && !socketUrl && <label>Shell <select value={shell} onChange={e=>setShell(e.target.value==="bash"?"bash":"sh")}><option>sh</option><option>bash</option></select></label>}
     {!socketUrl ? (container ?
-      <button className="native-terminal-button" type="button" disabled={!available || !enabled || !valid || opening} onClick={() => void open()}>{opening?"Verifying…":"Open console"}</button> :
+      <div className="container-tool-actions">{(["sh","bash"] as const).map(option => {
+        const className = "container-tool-button"+(option==="sh"?"":" secondary");
+        if(!available || !enabled || !valid || opening || !server) return <button key={option} className={className} disabled>{opening&&option===shell?"Verifying…":option}</button>;
+        if(standalone) return <button key={option} className={className} onClick={()=>void open(option)}>{option}</button>;
+        return <a key={option} className={className} href={containerToolUrl(server.id,container.id,"console",option)}
+          target="_blank" rel="noopener noreferrer" onClick={event=>{if(ordinaryClick(event)){event.preventDefault();void open(option);}}}>{option}</a>;
+      })}</div> :
       opening && <small role="status">Verifying terminal access…</small>) :
       <>
         <div ref={terminalRef} className="direct-terminal-screen" aria-label="Interactive terminal"/>
@@ -182,7 +191,11 @@ export function DirectTerminal({ server, target, enabled }: {
           {[["ArrowLeft","←"],["ArrowDown","↓"],["ArrowUp","↑"],["ArrowRight","→"]].map(([name,label])=>
             <button key={name} type="button" aria-label={name.replace("Arrow","Arrow ")} onClick={()=>sendKey.current(name)}>{label}</button>)}
         </div>}
-        {container && <button type="button" onClick={() => setSocketUrl(null)}>{connected ? "Disconnect" : "Close terminal"}</button>}
+        {container && <div className="container-tool-actions">
+          <button type="button" onClick={() => setSocketUrl(null)}>{connected ? "Disconnect" : "Close terminal"}</button>
+          {!standalone && server && <a className="container-tool-button secondary" href={containerToolUrl(server.id,container.id,"console",shell)}
+            target="_blank" rel="noopener noreferrer" onClick={event=>{if(ordinaryClick(event))setSocketUrl(null);}}><ExternalLink size={16}/>Pop out</a>}
+        </div>}
       </>
     }
     {message && <p role={message==="Connecting…"?"status":"alert"}>{message}</p>}

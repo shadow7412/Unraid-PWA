@@ -19,6 +19,7 @@ import {
   fetchUnassigned,
   fetchDocker,
   fetchDockerIcon,
+  fetchDockerLogs,
   fetchOverview,
   fetchShares,
   fetchVms,
@@ -380,6 +381,19 @@ apiRouter.get("/docker", async (_req, res) => {
       detail: toErrorDetail(error),
     });
   }
+});
+
+apiRouter.get("/docker/:id/logs", (req,res,next)=>{
+  res.setHeader("Cache-Control", "no-store");
+  next();
+}, requireCsrf, async (req, res) => {
+  const server = parseServerId(req.get("x-unraid-server-id"));
+  const id = parseResourceId(req.params.id, "Container id");
+  if (!server.ok || !id.ok) return respondBadRequest(res, "Server and container IDs required.");
+  // No arbitrary query, command, remote URL, or host logs; Unraid's API
+  // enforces its existing Docker READ scope for this exact ID.
+  try { res.json(await fetchDockerLogs(server.value, id.value)); }
+  catch { res.status(502).json({error:"Container logs unavailable. Check server selection, session and API support."}); }
 });
 
 apiRouter.get("/docker/:id/icon", async (req, res) => {
