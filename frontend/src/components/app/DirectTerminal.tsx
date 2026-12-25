@@ -1,5 +1,6 @@
 import { Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { disableTerminalCorrections, terminalModifiedInput, type TerminalModifiers } from "../../lib/terminalInput";
 import type { ServerRecord } from "../../types";
 import { containerDigest, terminalAvailability, terminalSocketUrl, verifyTerminalTarget, type TerminalTarget } from "../../lib/directTerminal";
 
@@ -16,6 +17,14 @@ export function DirectTerminal({ server, target, enabled }: {
   const [shell, setShell] = useState<"sh" | "bash">("sh");
   const [socketUrl, setSocketUrl] = useState<string | null>(null);
   const terminalRef = useRef<HTMLDivElement>(null);
+  const [modifiers, setModifiers] = useState<TerminalModifiers>({ctrl:false,alt:false});
+  const modifierRef = useRef(modifiers);
+  const sendKey = useRef<(key: string) => void>(()=>{});
+  const focusInput = () => terminalRef.current?.querySelector("textarea")?.focus();
+  const setModifier = (next: TerminalModifiers) => {
+    modifierRef.current = next;
+    setModifiers(next);
+  };
   const pending = useRef<AbortController | null>(null);
   const container = target.type === "container" ? target.container : null;
   const valid = !container || (container.status === "running" && !!containerDigest(container.id));
@@ -75,6 +84,7 @@ export function DirectTerminal({ server, target, enabled }: {
     let clean = () => {};
     setConnected(false);
     setMessage("Connecting…");
+    setModifier({ctrl:false,alt:false});
     // Terminal emulator is only loaded when requested; other tabs stay light.
     void Promise.all([
       import("@xterm/xterm"), import("@xterm/addon-fit"), import("@xterm/xterm/css/xterm.css"),
@@ -84,6 +94,7 @@ export function DirectTerminal({ server, target, enabled }: {
       const fit = new FitAddon();
       terminal.loadAddon(fit);
       terminal.open(terminalRef.current);
+      const disposeCorrections = terminal.textarea ? disableTerminalCorrections(terminalRef.current, terminal.textarea) : () => {};
       fit.fit();
       const ws = new WebSocket(socketUrl);
       ws.binaryType = "arraybuffer";
@@ -99,7 +110,19 @@ export function DirectTerminal({ server, target, enabled }: {
         // The wire protocol limits individual frames, not total input.
         for (let offset = 0; offset < data.length; offset += 16384) ws.send(data.slice(offset, offset + 16384));
       };
-      const input = terminal.onData(value => write(new TextEncoder().encode(value)));
+      const input = terminal.onData(value => {
+        const active = modifierRef.current;
+        if (!ready || !value) return;
+        if (active.ctrl || active.alt) setModifier({ctrl:false,alt:false});
+        write(new TextEncoder().encode(terminalModifiedInput(value,active)));
+      });
+      sendKey.current = key => {
+        if (!ready) return;
+        const arrow: Record<string,string> = {ArrowUp:"A",ArrowDown:"B",ArrowRight:"C",ArrowLeft:"D"};
+        const value = arrow[key] ? `\x1b${terminal.modes.applicationCursorKeysMode ? "O" : "["}${arrow[key]}` : key;
+        terminal.input(value,true);
+        terminal.focus();
+      };
       const binary = terminal.onBinary(value => write(Uint8Array.from(value, ch=>ch.charCodeAt(0))));
       ws.onmessage = event => {
         if (disposed) return;
@@ -119,12 +142,15 @@ export function DirectTerminal({ server, target, enabled }: {
       ws.onclose = event => {
         if (!disposed) {
           ready = false;
+          setModifier({ctrl:false,alt:false});
           setConnected(false);
           setMessage(event.reason || "Terminal disconnected.");
         }
       };
       clean = () => {
         ready = false;
+        sendKey.current = ()=>{};
+        disposeCorrections();
         observer.disconnect(); input.dispose(); binary.dispose();
         ws.close(); terminal.dispose();
       };
@@ -147,6 +173,15 @@ export function DirectTerminal({ server, target, enabled }: {
       opening && <small role="status">Verifying terminal access…</small>) :
       <>
         <div ref={terminalRef} className="direct-terminal-screen" aria-label="Interactive terminal"/>
+        {connected && <div className="terminal-keybar" role="group" aria-label="Touch terminal keys"
+          onPointerDown={event=>event.preventDefault()}>
+          <button type="button" onClick={()=>sendKey.current("\x1b")}>Esc</button>
+          <button type="button" onClick={()=>sendKey.current("\t")}>Tab</button>
+          <button type="button" aria-pressed={modifiers.ctrl} onClick={()=>{setModifier({...modifierRef.current,ctrl:!modifierRef.current.ctrl});focusInput();}}>Ctrl</button>
+          <button type="button" aria-pressed={modifiers.alt} onClick={()=>{setModifier({...modifierRef.current,alt:!modifierRef.current.alt});focusInput();}}>Alt</button>
+          {[["ArrowLeft","←"],["ArrowDown","↓"],["ArrowUp","↑"],["ArrowRight","→"]].map(([name,label])=>
+            <button key={name} type="button" aria-label={name.replace("Arrow","Arrow ")} onClick={()=>sendKey.current(name)}>{label}</button>)}
+        </div>}
         {container && <button type="button" onClick={() => setSocketUrl(null)}>{connected ? "Disconnect" : "Close terminal"}</button>}
       </>
     }

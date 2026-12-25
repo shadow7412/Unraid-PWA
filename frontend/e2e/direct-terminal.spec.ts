@@ -79,6 +79,7 @@ test("host opens an in-app terminal even when the API uses internal HTTP",async(
   await expect(page.getByRole("button",{name:"Open shell"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Disconnect"})).toHaveCount(0);
   await expect(page.locator(".header")).toHaveCount(0);
+  await expect(page.getByRole("group",{name:"Touch terminal keys"})).toBeHidden();
   const box=await terminal.boundingBox(), footer=await page.locator(".tabbar").boundingBox();
   expect(box).not.toBeNull();expect(footer).not.toBeNull();
   expect(box!.width).toBeGreaterThanOrEqual(318);
@@ -178,4 +179,87 @@ test("terminal controls appear only after settings save; saved key is write-only
   await expect(page.getByText(/SSH key removed/)).toBeVisible();
   await page.getByRole("button",{name:"Close settings dialog"}).click();
   await expect(page.getByRole("button",{name:"Terminal",exact:true})).toHaveCount(0);
+});
+
+
+test.describe("touch terminal",()=>{
+  test.use({hasTouch:true,isMobile:true,viewport:{width:360,height:740}});
+  test("raw input ignores spelling replacements; key bar preserves terminal focus and sends exact bytes",async({page})=>{
+    const recorded=await fixture(page);
+    await page.getByRole("button",{name:"Terminal",exact:true}).tap();
+    const keys=page.getByRole("group",{name:"Touch terminal keys"});
+    const textarea=page.locator(".xterm-helper-textarea");
+    await expect(keys).toBeVisible();
+    await expect(textarea).toHaveAttribute("autocorrect","off");
+    await expect(textarea).toHaveAttribute("autocapitalize","none");
+    await expect(textarea).toHaveAttribute("autocomplete","off");
+    await expect(textarea).toHaveAttribute("spellcheck","false");
+    await textarea.focus();
+    await page.keyboard.type("cd");
+    const wire=()=>recorded.filter(x=>x.startsWith("input:")).map(x=>x.slice(6)).join("");
+    await expect.poll(wire).toBe("cd");
+    const result=await textarea.evaluate((el:HTMLTextAreaElement)=>{
+      el.value="cd";
+      const replacement=new InputEvent("beforeinput",{inputType:"insertReplacementText",data:"CD",bubbles:true,cancelable:true});
+      const prevented=!el.dispatchEvent(replacement);
+      // Simulate an IME keydown and a noncancelable native replacement. The
+      // value must be restored before xterm's deferred keyCode=229 diff runs.
+      el.dispatchEvent(new KeyboardEvent("keydown",{key:"Unidentified",keyCode:229,bubbles:true}));
+      el.dispatchEvent(new InputEvent("beforeinput",{inputType:"insertReplacementText",data:"CD",bubbles:true,cancelable:false}));
+      el.value="CD";
+      el.dispatchEvent(new InputEvent("input",{inputType:"insertReplacementText",data:"CD",bubbles:true}));
+      return {prevented,restored:el.value};
+    });
+    expect(result).toEqual({prevented:true,restored:"cd"});
+    await page.waitForTimeout(100);
+    expect(wire()).toBe("cd");
+    await keys.getByRole("button",{name:"Ctrl",exact:true}).tap();
+    await expect(keys.getByRole("button",{name:"Ctrl",exact:true})).toHaveAttribute("aria-pressed","true");
+    await expect(textarea).toBeFocused();
+    await page.keyboard.type("a");
+    await expect.poll(wire).toBe("cd\x01");
+    await expect(keys.getByRole("button",{name:"Ctrl",exact:true})).toHaveAttribute("aria-pressed","false");
+    await keys.getByRole("button",{name:"Tab",exact:true}).tap();
+    await keys.getByRole("button",{name:"Arrow Up",exact:true}).tap();
+    await keys.getByRole("button",{name:"Esc",exact:true}).tap();
+    await keys.getByRole("button",{name:"Alt",exact:true}).tap();
+    await page.keyboard.type("x");
+    await expect.poll(wire).toBe("cd\x01\t\x1b[A\x1b\x1bx");
+    await expect(textarea).toBeFocused();
+    const terminal=page.getByLabel("Interactive terminal");
+    const box=await terminal.boundingBox(), bar=await keys.boundingBox(), footer=await page.locator(".tabbar").boundingBox();
+    expect(box!.y+box!.height).toBeLessThanOrEqual(bar!.y);
+    expect(bar!.y+bar!.height).toBeLessThanOrEqual(footer!.y);
+    await page.setViewportSize({width:360,height:450});
+    await expect.poll(async()=> (await page.locator(".tabbar").boundingBox())!.y + (await page.locator(".tabbar").boundingBox())!.height).toBeLessThanOrEqual(450);
+  });
+});
+
+
+test("install manifest loads the existing auth cookie and provides standalone raster icons",async({page,context,baseURL})=>{
+  await context.addCookies([{name:"fixture-session",value:"authenticated",url:baseURL!}]);
+  const manifestRequests:string[]=[];
+  await page.route("**/manifest.webmanifest",async route=>{
+    const headers=await route.request().allHeaders();
+    manifestRequests.push(headers.cookie??"");
+    if (!headers.cookie?.includes("fixture-session=authenticated")) {
+      await route.fulfill({status:401,body:"Authentication required"});
+    } else await route.continue();
+  });
+  await fixture(page);
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("crossorigin","use-credentials");
+  const client=await context.newCDPSession(page);
+  const {data,errors}=await client.send("Page.getAppManifest");
+  expect(errors.filter((error:{critical:boolean})=>error.critical)).toEqual([]);
+  expect(manifestRequests.some(cookie=>cookie.includes("fixture-session=authenticated"))).toBe(true);
+  const manifest=JSON.parse(data!);
+  expect(manifest).toMatchObject({id:"/",scope:"/",start_url:"/",display:"standalone"});
+  for (const n of [192,512]) {
+    const icon=manifest.icons.find((item:{sizes:string;type:string})=>item.sizes===`${n}x${n}`&&item.type==="image/png");
+    expect(icon).toBeTruthy();
+    const dimensions=await page.evaluate(async(src:string)=>{
+      const image=new Image(); image.src=src; await image.decode(); return [image.naturalWidth,image.naturalHeight];
+    },icon.src);
+    expect(dimensions).toEqual([n,n]);
+  }
 });
