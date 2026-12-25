@@ -41,13 +41,14 @@ export default function App() {
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
+  const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
 
   return (
-    <main className={`app theme-${app.themeMode}`} style={app.appStyle}>
+    <main className={`app theme-${app.themeMode}${terminalMode ? " app-terminal" : ""}`} style={app.appStyle}>
       <div className="gradient" />
 
       <section className="panel">
-        <AppHeader
+        {!terminalMode && <AppHeader
           setupDone={app.setupDone}
           tab={app.tab}
           headerServerName={app.headerServerName}
@@ -58,7 +59,7 @@ export default function App() {
             void app.activateServer(id);
           }}
           onOpenSettings={() => app.setSettingsOpen(true)}
-        />
+        />}
 
         {!app.configurationKnown && (
           <FrostedCard>
@@ -122,11 +123,9 @@ export default function App() {
 
         {app.setupDone && app.tab === "shares" && <SharesTab shares={app.sharesData?.shares ?? []} />}
 
-        {app.setupDone && hostTerminalVisible && app.tab === "terminal" && (
-          <FrostedCard>
-            <DirectTerminal key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
-              enabled={app.configurationKnown && !app.offline && app.canWriteControls && !app.addServerOpen}/>
-          </FrostedCard>
+        {terminalMode && (
+          <DirectTerminal key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
+            enabled={app.configurationKnown && !app.offline && app.canWriteControls && !app.addServerOpen}/>
         )}
 
         {app.setupDone && app.tab === "docker" && (

@@ -74,18 +74,35 @@ test("host opens an in-app terminal even when the API uses internal HTTP",async(
   await page.setViewportSize({width:320,height:700});
   const recorded=await fixture(page);
   await page.getByRole("button",{name:"Terminal",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Open shell"})).toBeEnabled();
-  await page.getByRole("button",{name:"Open shell"}).click();
-  await expect(page.getByRole("button",{name:"Disconnect"})).toBeVisible();
-  await expect(page.getByLabel("Interactive terminal")).toBeVisible();
+  const terminal=page.getByLabel("Interactive terminal");
+  await expect(terminal).toBeVisible();
+  await expect(page.getByRole("button",{name:"Open shell"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Disconnect"})).toHaveCount(0);
+  await expect(page.locator(".header")).toHaveCount(0);
+  const box=await terminal.boundingBox(), footer=await page.locator(".tabbar").boundingBox();
+  expect(box).not.toBeNull();expect(footer).not.toBeNull();
+  expect(box!.width).toBeGreaterThanOrEqual(318);
+  expect(box!.height).toBeGreaterThan(550);
+  expect(box!.y+box!.height).toBeLessThanOrEqual(footer!.y);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   expect(recorded[0]).toContain("/terminal-api/ws?server=demo&target=host");
   await page.locator(".xterm-helper-textarea").focus();
   await page.keyboard.type("hello");
   await expect.poll(()=>recorded.filter(x=>x.startsWith("input:")).map(x=>x.slice(6)).join("")).toContain("hello");
   expect(new URL(page.url()).pathname).toBe("/");
-  await page.getByRole("button",{name:"Disconnect"}).click();
+  await page.getByRole("button",{name:"Dash",exact:true}).click();
   await expect.poll(()=>recorded.includes("closed")).toBe(true);
+  await expect(terminal).toHaveCount(0);
+  await page.getByRole("button",{name:"Terminal",exact:true}).click();
+  await expect(terminal).toBeVisible();
+  await expect.poll(()=>recorded.filter(x=>x.includes("/terminal-api/ws?")).length).toBe(2);
+  await page.setViewportSize({width:700,height:320});
+  const wide=await terminal.boundingBox(), wideFooter=await page.locator(".tabbar").boundingBox();
+  expect(wide!.width).toBeGreaterThanOrEqual(698);
+  expect(wide!.height).toBeGreaterThan(190);
+  expect(wide!.y+wide!.height).toBeLessThanOrEqual(wideFooter!.y);
+  await page.getByRole("button",{name:"Dash",exact:true}).click();
+  await expect.poll(()=>recorded.filter(x=>x==="closed").length).toBe(2);
 });
 
 test("container console is scoped to exact immutable selected ID and closes on exit",async({page})=>{
@@ -104,12 +121,12 @@ test("container console is scoped to exact immutable selected ID and closes on e
 test("expired auth or changed server prevents shell opening",async({page})=>{
   let loggedOut=false,changed=false;
   const recorded=await fixture(page,{logout:()=>loggedOut,changedServer:()=>changed});
+  loggedOut=true;
   await page.getByRole("button",{name:"Terminal",exact:true}).click();
-  const button=page.getByRole("button",{name:"Open shell"});
-  await expect(button).toBeEnabled();
-  loggedOut=true;await button.click();
   await expect(page.getByRole("alert")).toContainText("Cannot open terminal");
-  loggedOut=false;changed=true;await button.click();
+  await page.getByRole("button",{name:"Dash",exact:true}).click();
+  loggedOut=false;changed=true;
+  await page.getByRole("button",{name:"Terminal",exact:true}).click();
   await expect(page.getByRole("alert")).toContainText("Cannot open terminal");
   expect(recorded).toEqual([]);
 });
@@ -117,7 +134,8 @@ test("expired auth or changed server prevents shell opening",async({page})=>{
 test("read-only and stopped containers are not offered; changed identities never open",async({page})=>{
   await fixture(page,{write:false});
   await page.getByRole("button",{name:"Terminal",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Open shell"})).toBeDisabled();
+  await expect(page.getByText("Unavailable while offline or read-only.")).toBeVisible();
+  await expect(page.getByLabel("Interactive terminal")).toHaveCount(0);
   await page.unrouteAll();
   await fixture(page,{status:"stopped"});
   await page.getByRole("button",{name:"Docker",exact:true}).click();

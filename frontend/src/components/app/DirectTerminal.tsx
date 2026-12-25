@@ -62,6 +62,13 @@ export function DirectTerminal({ server, target, enabled }: {
     }
   }
 
+  // Entering the host tab is the owner's explicit request to open its shell.
+  // Keep the same fresh identity/authorization checks; never reconnect after an
+  // error until the owner leaves and re-enters the tab.
+  useEffect(() => {
+    if (target.type === "host" && enabled && valid && available && !opening && !socketUrl) void open();
+  }, [scope, enabled, valid, available, target.type]);
+
   useEffect(() => {
     if (!socketUrl || !terminalRef.current) return;
     let disposed = false;
@@ -125,19 +132,22 @@ export function DirectTerminal({ server, target, enabled }: {
     return () => { disposed = true; clean(); };
   }, [socketUrl]);
 
-  return <section className="native-terminal-handoff direct-terminal">
-    <h3><TerminalIcon size={18} aria-hidden="true"/>{container ? "Container console" : "Host terminal"}</h3>
-    <p>{container ? <>Run an interactive shell inside <strong>{container.name}</strong>.</> : "Open a privileged host shell."}</p>
+  return <section className={`native-terminal-handoff direct-terminal${container ? "" : " host-terminal"}`}>
+    {container && <>
+      <h3><TerminalIcon size={18} aria-hidden="true"/>Container console</h3>
+      <p>Run an interactive shell inside <strong>{container.name}</strong>.</p>
+    </>}
     {!enabled && <small role="status">Unavailable while offline or read-only.</small>}
     {!valid && <small role="status">Console requires a running container and its full ID.</small>}
     {enabled && valid && checking && <small role="status">Checking terminal access…</small>}
     {enabled && valid && !checking && !available && <small role="status">Terminal service not configured for this server or access denied.</small>}
     {container && !socketUrl && <label>Shell <select value={shell} onChange={e=>setShell(e.target.value==="bash"?"bash":"sh")}><option>sh</option><option>bash</option></select></label>}
-    {!socketUrl ?
-      <button className="native-terminal-button" type="button" disabled={!available || !enabled || !valid || opening} onClick={() => void open()}>{opening?"Verifying…":container?"Open console":"Open shell"}</button> :
+    {!socketUrl ? (container ?
+      <button className="native-terminal-button" type="button" disabled={!available || !enabled || !valid || opening} onClick={() => void open()}>{opening?"Verifying…":"Open console"}</button> :
+      opening && <small role="status">Verifying terminal access…</small>) :
       <>
         <div ref={terminalRef} className="direct-terminal-screen" aria-label="Interactive terminal"/>
-        <button type="button" onClick={() => setSocketUrl(null)}>{connected ? "Disconnect" : "Close terminal"}</button>
+        {container && <button type="button" onClick={() => setSocketUrl(null)}>{connected ? "Disconnect" : "Close terminal"}</button>}
       </>
     }
     {message && <p role={message==="Connecting…"?"status":"alert"}>{message}</p>}
