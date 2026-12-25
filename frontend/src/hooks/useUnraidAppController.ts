@@ -40,7 +40,8 @@ export function useUnraidAppController() {
   // live configuration probe still overrides the browser network hint.
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
   const [dataState,setDataState]=useState<DataState>("loading");
-  const [dataServerId,setDataServerId]=useState<string|null>(null);
+  const [dataProfileKey,setDataProfileKey]=useState<string|null>(null);
+  const [credentialEpoch,setCredentialEpoch]=useState(0);
   const [isSavingSetup, setIsSavingSetup] = useState(false);
   const [isTestingSetup, setIsTestingSetup] = useState(false);
 
@@ -78,7 +79,17 @@ export function useUnraidAppController() {
   const [dockerInfoOpenId, setDockerInfoOpenId] = useState<string | null>(null);
   const [vmInfoOpenId, setVmInfoOpenId] = useState<string | null>(null);
 
-  const sameProfile=dataServerId===activeServerId;
+  const activeServer = useMemo(
+    () => servers.find((server) => server.id === activeServerId) ?? null,
+    [servers, activeServerId],
+  );
+  // A changed endpoint or authorization is not the same telemetry scope.
+  // This key is in-memory only and includes no credentials.
+  const profileKey=activeServerId===null?null:JSON.stringify([
+    activeServerId,activeServer?.baseUrl??serverUrl,activeServer?.trustSelfSigned??trustSelfSigned,
+    [...scopeInfo].sort(),canWriteFromServer,credentialEpoch,
+  ]);
+  const sameProfile=dataProfileKey===profileKey;
   const overview=sameProfile?overviewValue:null;
   const arrayData=sameProfile?arrayValue:null;
   const sharesData=sameProfile?sharesValue:null;
@@ -86,12 +97,12 @@ export function useUnraidAppController() {
   const vmsData=sameProfile?vmsValue:null;
 
   useUnraidPolling({
-    tab,activeServerId,setupDone,offline,updateIntervalMs,coresExpanded,
+    tab,activeServerId,profileKey,setupDone,offline,updateIntervalMs,coresExpanded,
     reloadNonce,
     setSetupDone,
     setConfigurationKnown,
     setOffline,
-    setDataState,setDataServerId,
+    setDataState,setDataProfileKey,
     setScopeInfo,
     setCanWriteFromServer,
     setServerUrl,
@@ -131,6 +142,7 @@ export function useUnraidAppController() {
     setAccentColor,
     setTrustSelfSigned,
     setReloadNonce,
+    onCredentialChanged:()=>setCredentialEpoch(epoch=>epoch+1),
     setPendingAction,
     setArchivingNotificationId,
     setServerName,
@@ -176,11 +188,6 @@ export function useUnraidAppController() {
     }
     return hasLikelyWriteScopes(scopeInfo);
   }, [canWriteFromServer, scopeInfo]);
-
-  const activeServer = useMemo(
-    () => servers.find((server) => server.id === activeServerId) ?? null,
-    [servers, activeServerId],
-  );
 
   const selectedDocker = useMemo(
     () => (docker?.containers ?? []).find((container) => container.id === dockerInfoOpenId) ?? null,

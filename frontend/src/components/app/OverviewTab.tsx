@@ -1,11 +1,11 @@
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Activity, Archive, Bell, BellRing, CircleX, Cpu, Gauge, HardDrive, LayoutGrid, MemoryStick, Network, Thermometer, Server, CircuitBoard, Monitor, Users, Zap, Boxes } from "lucide-react";
 import { formatRelativeDaysAgo, formatUnraidLine, formatUpsRuntime } from "../../lib/ui";
-import type { Overview, DockerData, VmsData, Tab, NativeDashboard, OverviewSection } from "../../types";
+import type { Overview, DockerData, VmsData, Tab, NativeDashboard, OverviewSections } from "../../types";
 import { BadgePill } from "../BadgePill";
 import { FrostedCard } from "../FrostedCard";
 import { IconRow } from "../IconRow";
 import { ProgressBar } from "../ProgressBar";
-import { SectionHeader } from "../SectionHeader";
 import { StatusPill } from "../StatusPill";
 import { UrlValue } from "./UrlValue";
 
@@ -26,14 +26,40 @@ const shown = (v:unknown,unit=""):string => numeric(v)||present(v)?String(v)+uni
 
 const SECTION_LABELS:Record<string,string>={identity:"Identity",totals:"Totals",storage:"Storage",hardware:"Hardware",cores:"Logical CPUs",network:"Access URLs",notifications:"Notifications",power:"UPS",docker:"Containers",vms:"VMs",users:"Users",case:"Case",locations:"Disk locations"};
 
-function SectionFreshness({section,label}:{section:OverviewSection|undefined;label?:string}){
-  if(!section||section.state==="ready")return null;
-  const ts=numeric(section.updatedAt)?new Date(section.updatedAt):null;
-  const time=ts&&Number.isFinite(ts.getTime())?ts:null;
-  const action=section.state==="loading"?"Loading":section.state==="unavailable"?"Unavailable":"Cached";
-  return <small className="dashboard-freshness" data-state={section.state}>
-    {label&&label+": "}{action}{time&&<> · last updated <time dateTime={time.toISOString()} title={time.toLocaleString()}>{time.toLocaleTimeString()}</time></>}
+function ageLabel(seconds: number): string {
+  if(seconds < 60) return `${seconds}s`;
+  if(seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if(seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+// The card shows the oldest real sample among the sections it displays.
+// A missing section never has a synthetic timestamp; its fields stay
+// unavailable. The age slot is always reserved, even while empty.
+function CardFreshness({sections, keys, now}:{sections:OverviewSections|undefined;keys:string[];now:number}){
+  const samples=keys.flatMap(key=>{
+    const ts=sections?.[key]?.updatedAt;
+    return numeric(ts)&&Number.isFinite(new Date(ts).getTime())?[{key,ts}]:[];
+  });
+  const oldest=samples.length?Math.min(...samples.map(sample=>sample.ts)):null;
+  const seconds=oldest===null?null:Math.max(0,Math.floor((now-oldest)/1000));
+  const old=seconds!==null&&now-oldest!>10_000;
+  const detail=keys.map(key=>{
+    const ts=samples.find(sample=>sample.key===key)?.ts;
+    return `${SECTION_LABELS[key]??key}: ${ts!==undefined?new Date(ts).toLocaleString():sections?.[key]?.state==="loading"?"Loading":"Unavailable"}`;
+  }).join("\n");
+  const text=old?`Refreshed ${ageLabel(seconds)} ago`:oldest===null?
+    keys.some(key=>sections?.[key]?.state==="loading")?"Loading…":"Unavailable":"";
+  return <small className="dashboard-card-age" data-state={old?"aged":oldest===null?"unsampled":"fresh"} title={detail}>
+    {text}{old&&<time dateTime={new Date(oldest!).toISOString()} aria-hidden="true"/>}
   </small>;
+}
+
+function DashboardHeader({title,keys,sections,now,right}:{title:string;keys:string[];sections:OverviewSections|undefined;now:number;right?:ReactNode}){
+  return <div className="section-header dashboard-card-header">
+    <div className="dashboard-card-heading"><h2>{title}</h2>{right}</div>
+    <CardFreshness sections={sections} keys={keys} now={now}/>
+  </div>;
 }
 const describe = (...parts:(string|undefined)[])=>parts.filter(Boolean).join(" ");
 
@@ -45,11 +71,29 @@ function InterfaceRow({ data }: { data: NonNullable<NativeDashboard["interfaces"
   </div>;
 }
 
+// Use fixed card slots rather than measuring column heights. Changing a
+// card's content can only move cards below it, never rebalance the columns.
+const columnBreakpoints=["(min-width: 740px)","(min-width: 1100px)","(min-width: 1700px)"];
+function dashboardColumnCount(){
+  return 1+columnBreakpoints.filter(query=>window.matchMedia(query).matches).length;
+}
+function subscribeColumns(onChange:()=>void){
+  const queries=columnBreakpoints.map(query=>window.matchMedia(query));
+  queries.forEach(query=>query.addEventListener("change",onChange));
+  return ()=>queries.forEach(query=>query.removeEventListener("change",onChange));
+}
+
 export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, docker, vms, onNavigate, canWriteControls, archivingNotificationId, onArchiveNotification }: OverviewTabProps) {
+  const columnCount=useSyncExternalStore(subscribeColumns,dashboardColumnCount,()=>1);
   const sections=overview.sections;
   const known=(key:string)=>!sections||sections[key]?.updatedAt!=null;
   const value=(key:string,v:unknown)=>known(key)?v:null;
-  const freshness=(...keys:string[])=>keys.map(key=><SectionFreshness key={key} section={sections?.[key]} label={keys.length>1?(SECTION_LABELS[key]||key):undefined}/>);
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setNow(Date.now()),1000);
+    return ()=>window.clearInterval(timer);
+  },[]);
+  const header=(title:string,keys:string[],right?:ReactNode)=><DashboardHeader title={title} keys={keys} sections={sections} now={now} right={right}/>;
   const native=overview.dashboard;
   const interfaces=known("hardware")&&Array.isArray(native?.interfaces)?native.interfaces:null;
   const primary=interfaces?.filter(row=>row.primary||!row.virtual)??[];
@@ -71,20 +115,11 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
   const accessUrls=known("network")&&Array.isArray(overview.accessUrls)?overview.accessUrls:[];
   const gpu=known("hardware")&&Array.isArray(native?.gpu)?native.gpu:null;
   const locations=Array.isArray(native?.diskLocations)?native.diskLocations:null;
-  const statuses=Object.entries(sections??{}).filter(([key])=>key!=="cores"||coresExpanded);
-  const loading=statuses.some(([,section])=>section.state==="loading");
-  const stale=statuses.some(([,section])=>section.state==="stale"||(section.state!=="ready"&&section.updatedAt!==null));
-  const unavailable=statuses.some(([,section])=>section.state==="unavailable");
   // Section controls remain independently safe even while other data is loading.
   const canArchive=canWriteControls&&(!sections||sections.notifications?.state==="ready")&&notificationsAvailable;
-  return (
-  <div className="overview-grid native-dashboard">
-    {(loading||stale||unavailable)&&<p className="dashboard-note" role="status">
-      {loading&&"Loading telemetry… "}{stale&&"Showing last known telemetry where available. "}{unavailable&&"Some telemetry is unavailable."}
-    </p>}
-    <FrostedCard className="dashboard-server">
-      <SectionHeader title="Server" />
-      {freshness("identity","hardware","storage")}
+  const cards=[
+    <FrostedCard key="server" className="dashboard-server">
+      {header("Server",["identity","hardware","storage"])}
       <div className="dashboard-server-identity">
         {(known("hardware")||known("case"))&&native?.caseImage?<img className="dashboard-server-image" src={native.caseImage} alt="Configured server case" />:<Server className="dashboard-server-generic" size={64} aria-hidden="true"/>}
         <div><strong>{(known("identity")&&present(overview.serverName)?overview.serverName:undefined)||(known("hardware")&&present(overview.hostname)?overview.hostname:undefined)||"Unraid"}</strong>{known("hardware")&&present(overview.hostname)&&overview.hostname!==overview.serverName&&<small>{overview.hostname}</small>}<small>{formatUnraidLine(known("hardware")?overview.osDistro??"":"",known("identity")?overview.licenseType??"":"",known("identity")?overview.unraidVersion??"":"")}</small></div>
@@ -94,21 +129,19 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
       <IconRow label="Used" value={shown(value("storage",overview.arrayUsed))} icon={Gauge}/>
       {known("storage")&&numeric(overview.arrayUsagePercent)&&<ProgressBar value={overview.arrayUsagePercent}/>}
       <small>{shown(value("storage",overview.arrayFree))} free of {shown(value("storage",overview.arrayTotal))}</small>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Motherboard"/>
-      {freshness("hardware")}
+    <FrostedCard key="motherboard">
+      {header("Motherboard",["hardware"])}
       <IconRow label="Model" value={shown(value("hardware",overview.motherboard))} icon={CircuitBoard}/>
       {known("hardware")&&native?.board?.version&&<IconRow label="Revision" value={native.board.version}/>}
       {known("hardware")&&native?.system?.manufacturer&&<IconRow label="System" value={describe(native.system.manufacturer,native.system.model)}/>}
       {known("hardware")&&native?.board?.memorySlots!=null&&<IconRow label="Memory slots" value={shown(native.board.memorySlots)}/>}
       {known("hardware")&&native?.board?.maximumMemory&&<IconRow label="Maximum memory" value={native.board.maximumMemory}/>}
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard className="dashboard-processor">
-      <SectionHeader title="Processor"/>
-      {freshness("totals","hardware")}
+    <FrostedCard key="processor" className="dashboard-processor">
+      {header("Processor",["totals","hardware",...(coresExpanded?["cores"]:[])])}
       <strong className="dashboard-processor-name">{shown(value("hardware",overview.cpuModel))}</strong>
       <IconRow label="CPU" value={overview.availability?.cpu===false?"—":shown(value("totals",overview.cpuPercent),"%")} icon={Cpu}/>
       {known("totals")&&overview.availability?.cpu!==false&&numeric(overview.cpuPercent)&&<ProgressBar value={overview.cpuPercent}/>}
@@ -117,16 +150,15 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
       {cpu?.packageTempC!=null&&<IconRow label="Package temperature" value={shown(cpu.packageTempC," °C")} icon={Thermometer}/>}
       <details className="dashboard-details" open={coresExpanded} onToggle={event=>onCoresExpandedChange(event.currentTarget.open)}>
         <summary>Logical CPUs{loads.length?` (${loads.length})`:known("hardware")&&numeric(overview.cpuThreads)&&overview.cpuThreads>0?` (${overview.cpuThreads})`:""}</summary>
-        {coresExpanded&&<>{freshness("cores")}
+        {coresExpanded&&<>
         {loads.length?<div className="dashboard-core-grid">{loads.map((load,index)=><div className="dashboard-core" key={index}>
           <small>CPU {index} · {shown(load,"%")}</small>{numeric(load)&&<ProgressBar value={load}/>}
         </div>)}</div>:<small>{sections?.cores?.state==="unavailable"?"Logical CPU telemetry unavailable.":sections?.cores?.state==="ready"?"No logical CPU telemetry reported.":"Loading logical CPU telemetry…"}</small>}</>}
       </details>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard className="overview-usage">
-      <SectionHeader title="System"/>
-      {freshness("totals","hardware")}
+    <FrostedCard key="system" className="overview-usage">
+      {header("System",["totals","hardware"])}
       <IconRow label="Kernel" value={shown(value("hardware",overview.kernelVersion))} icon={Cpu}/>
       {known("hardware")&&native?.system?.architecture&&<IconRow label="Architecture" value={native.system.architecture}/>}
       {known("hardware")&&native?.system?.uefi!=null&&<IconRow label="Boot mode" value={native.system.uefi?"UEFI":"Legacy"}/>}
@@ -134,11 +166,10 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
       {known("totals")&&overview.availability?.memory!==false&&numeric(overview.memoryPercent)&&<ProgressBar value={overview.memoryPercent}/>}
       <small>{shown(value("totals",overview.memoryUsed))} / {shown(value("totals",overview.memoryTotal))} used (apps)</small>
       <small>Available {shown(value("totals",overview.memoryAvailable))} · Cache {shown(value("totals",overview.memoryCache))} · Free {shown(value("totals",overview.memoryFree))}</small>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Parity" />
-      {freshness("storage")}
+    <FrostedCard key="parity">
+      {header("Parity",["storage"])}
       <IconRow label="Parity status" value={parityStatus.toLowerCase()==="completed"&&numeric(parity?.errors)?parityStatus+" ("+parity.errors+" errors)":shown(parityStatus)} icon={Activity}/>
       {(parity?.running||parityStatus.toLowerCase()==="running")&&<>
         <IconRow label="Progress" value={shown(parity?.progress,"%")} icon={Gauge}/>
@@ -148,11 +179,10 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
       </>}
       <IconRow label="Last run" value={formatRelativeDaysAgo(parityCheck?.date??"")} icon={Activity}/>
       <IconRow label="Duration" value={shown(parityCheck?.duration)} icon={Gauge}/>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Interface"/>
-      {freshness("hardware","network")}
+    <FrostedCard key="interface">
+      {header("Interface",["hardware","network"])}
       {interfaces===null||interfaces===undefined?<small>Interface telemetry not available from this server.</small>:interfaces.length===0?<small>No interfaces reported.</small>:<>
         {primary.map(data=><InterfaceRow key={data.name} data={data}/>)}
         {secondary.length>0&&<details className="dashboard-details"><summary>Virtual interfaces ({secondary.length})</summary>{secondary.map(data=><InterfaceRow key={data.name} data={data}/>)}</details>}
@@ -163,11 +193,10 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
           {[...new Set([url.ipv4,url.ipv6].filter(value=>value&&value!=="-"))].map(value=><div key={value}><UrlValue value={value}/></div>)}
         </div>)}
       </details>}
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Power"/>
-      {freshness("hardware","power")}
+    <FrostedCard key="power">
+      {header("Power",["hardware","power"])}
       {cpu?.packagePowerW!=null&&<IconRow label="CPU package power" value={shown(Math.round(cpu.packagePowerW)," W")} icon={Zap}/>}
       {upsDevices.map(device=><div key={device.id} className="list-item">
         <div className="row"><strong>{device.model||device.name}</strong>{present(device.status)?<StatusPill status={device.status.toLowerCase().includes("online")?"running":"stopped"} label={device.status}/>:<small>Status unavailable</small>}</div>
@@ -181,11 +210,10 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
         <div className="array-grid"><IconRow label="Input" value={shown(device.inputVoltage," V")} icon={Network}/><IconRow label="Output" value={shown(device.outputVoltage," V")} icon={Network}/></div>
       </div>)}
       {!upsDevices.length&&cpu?.packagePowerW==null&&<small>{powerAvailable?"No power telemetry available.":"Power telemetry unavailable."}</small>}
-    </FrostedCard>
+    </FrostedCard>,
 
-    {locations!=null&&<FrostedCard className="dashboard-disk-locations">
-      <SectionHeader title="Disk Location"/>
-      {freshness("locations")}
+    locations!=null&&<FrostedCard key="disk-locations" className="dashboard-disk-locations">
+      {header("Disk Location",["hardware"])}
       {locations.length===0&&<small>No configured location groups.</small>}
       {locations.map(group=><div key={group.id} className="list-item">
         <strong>{group.name}</strong>
@@ -195,32 +223,28 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
         {(group.trays??[]).length===0&&<small>No allocated trays reported.</small>}
       </div>)}
       <small>Configured locations from Disk Location metadata.</small>
-    </FrostedCard>}
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="GPU"/>
-      {freshness("hardware")}
+    <FrostedCard key="gpu">
+      {header("GPU",["hardware"])}
       {gpu==null?<small>GPU inventory unavailable.</small>:gpu.length===0?<small>No GPUs reported by the native API.</small>:gpu.map((gpu,index)=><div key={gpu.id||index} className="list-item"><IconRow label={gpu.vendor||"GPU"} value={describe(gpu.type,gpu.product)||"Unknown model"} icon={Monitor}/></div>)}
       <small className="dashboard-note">Live GPU utilisation is not exposed by the native inventory API.</small>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Users"/>
-      {freshness("users")}
+    <FrostedCard key="users">
+      {header("Users",["users"])}
       {known("users")&&native?.apiIdentity&&<IconRow label="API identity" value={native.apiIdentity} icon={Users}/>}
       <small>User inventory is not available through the native API.</small>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Containers & VMs"/>
-      {freshness("docker","vms")}
+    <FrostedCard key="containers">
+      {header("Containers & VMs",["docker","vms"])}
       <button type="button" className="dashboard-link-row" onClick={()=>onNavigate("docker")}><Boxes size={18}/> <strong>Containers</strong><span>{dockerSummary&&numeric(dockerSummary.running)&&numeric(dockerSummary.stopped)?dockerSummary.running+" running / "+dockerSummary.stopped+" stopped":"—"}</span></button>
       <button type="button" className="dashboard-link-row" onClick={()=>onNavigate("vms")}><Monitor size={18}/> <strong>VMs</strong><span>{vmSummary&&numeric(vmSummary.running)&&numeric(vmSummary.stopped)?vmSummary.running+" running / "+vmSummary.stopped+" stopped":"—"}</span></button>
-    </FrostedCard>
+    </FrostedCard>,
 
-    <FrostedCard>
-      <SectionHeader title="Notifications" right={numeric(unread?.total)?<BadgePill value={unread.total}/>:undefined}/>
-      {freshness("notifications")}
+    <FrostedCard key="notifications">
+      {header("Notifications",["notifications"],numeric(unread?.total)?<BadgePill value={unread.total}/>:undefined)}
       {(notificationsAvailable||unread)&&<div className="array-grid">
         <IconRow label="Alerts" value={shown(unread?.alert)} icon={CircleX}/>
         <IconRow label="Warnings" value={shown(unread?.warning)} icon={Thermometer}/>
@@ -236,7 +260,13 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
       {unread?.total==null&&<small>Notification counts unavailable.</small>}
       {notifications.length===0&&unread?.total===0&&<small>No active warnings/alerts.</small>}
       {notifications.length===0&&numeric(unread?.total)&&unread.total>0&&<small>Unread notifications exist, but details could not be loaded yet.</small>}</>:<small>Notification information unavailable.</small>}
-    </FrostedCard>
-  </div>
+    </FrostedCard>,
+  ];
+  return (
+    <div className="overview-grid native-dashboard" style={{gridTemplateColumns:`repeat(${columnCount}, minmax(0, 1fr))`}}>
+      {Array.from({length:columnCount},(_,column)=><div className="dashboard-column" key={column}>
+        {cards.filter((_,index)=>index%columnCount===column)}
+      </div>)}
+    </div>
   );
 }

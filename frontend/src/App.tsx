@@ -87,6 +87,7 @@ export default function App() {
           headerServerName={app.headerServerName}
           offline={app.offline}
           dataState={app.dataState}
+          onRetry={app.refreshData}
           servers={app.servers}
           activeServerId={app.activeServerId}
           onActivateServer={(id) => {
@@ -130,18 +131,18 @@ export default function App() {
           />
         )}
 
-        {app.setupDone&&!showSetupForm&&app.tab!=="terminal"&&(!viewHasData||app.dataState==="unavailable"||app.offline)&&(
+        {app.setupDone&&!showSetupForm&&app.tab!=="terminal"&&app.tab!=="overview"&&(!viewHasData||app.dataState==="unavailable"||app.offline)&&(
           <FrostedCard>
-            <SectionHeader title={app.offline?"Connection unavailable":app.dataState==="unavailable"?"Native API unavailable":"Loading "+(app.tab==="overview"?"overview":app.tab==="array"?"storage":app.tab)} />
+            <SectionHeader title={app.offline?"Connection unavailable":app.dataState==="unavailable"?"Native API unavailable":"Loading "+(app.tab==="array"?"storage":app.tab)} />
             {app.offline||app.dataState==="unavailable"?
               <><p role="status">{viewHasData?"Showing last known data; controls disabled until refreshed.":"Server configuration is available, but live data is not. Retrying automatically."}</p><button type="button" onClick={app.refreshData}>Retry</button></>:
               <SkeletonLine/>}
           </FrostedCard>
         )}
 
-        {app.setupDone && app.tab === "overview" && app.overview && (
+        {app.setupDone && !showSetupForm && app.tab === "overview" && (
           <OverviewTab
-            overview={app.overview}
+            overview={app.overview??{sections:{}}}
             coresExpanded={app.coresExpanded}
             onCoresExpandedChange={app.setCoresExpanded}
             docker={app.docker}

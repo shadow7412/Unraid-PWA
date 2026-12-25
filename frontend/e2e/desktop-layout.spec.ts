@@ -43,17 +43,72 @@ async function centeredCog(page: import("@playwright/test").Page) {
   expect(Math.abs(offsets[2])).toBeLessThan(1);
 }
 
+async function columnGeometry(page:import("@playwright/test").Page) {
+  return page.locator(".native-dashboard > .dashboard-column").evaluateAll(columns=>columns.map(column=>
+    Array.from(column.querySelectorAll(":scope > .card")).map(card=>{
+      const box=card.getBoundingClientRect();
+      return {title:card.querySelector("h2")?.textContent??"",x:box.x+window.scrollX,y:box.y+window.scrollY,width:box.width,height:box.height,bottom:box.bottom+window.scrollY,right:box.right+window.scrollX};
+    })));
+}
+type CardGeometry=Awaited<ReturnType<typeof columnGeometry>>[number][number];
+function assertCompactColumns(columns:CardGeometry[][]){
+  for(const column of columns){
+    for(let i=1;i<column.length;i++){
+      expect(Math.abs(column[i].x-column[0].x)).toBeLessThan(.2);
+      // The configured .65rem gap is independent of adjacent card heights.
+      expect(column[i].y-column[i-1].bottom).toBeCloseTo(10.4,0);
+    }
+  }
+}
+async function assertProcessorExpansion(page:import("@playwright/test").Page){
+  const base=await columnGeometry(page);
+  const summary=page.getByText("Logical CPUs (8)",{exact:true});
+  await summary.click();
+  await expect(page.getByText("CPU 0 · 22%")).toBeVisible();
+  const expanded=await columnGeometry(page);
+  const columnIndex=base.findIndex(column=>column.some(card=>card.title==="Processor"));
+  const processorIndex=base[columnIndex].findIndex(card=>card.title==="Processor");
+  const delta=expanded[columnIndex][processorIndex].height-base[columnIndex][processorIndex].height;
+  expect(delta).toBeGreaterThan(0);
+  expect(expanded.map(column=>column.map(card=>card.title))).toEqual(base.map(column=>column.map(card=>card.title)));
+  for(let col=0;col<base.length;col++){
+    for(let index=0;index<base[col].length;index++){
+      const before=base[col][index], after=expanded[col][index];
+      const following=col===columnIndex&&index>processorIndex;
+      expect(Math.abs(after.x-before.x)).toBeLessThan(.2);
+      expect(Math.abs(after.y-before.y-(following?delta:0))).toBeLessThan(.2);
+      expect(Math.abs(after.width-before.width)).toBeLessThan(.2);
+      if(col!==columnIndex||index!==processorIndex)expect(Math.abs(after.height-before.height)).toBeLessThan(.2);
+    }
+  }
+  assertCompactColumns(expanded);
+  await summary.click();
+  await expect(page.getByText("CPU 0 · 22%")).not.toBeVisible();
+  const collapsed=await columnGeometry(page);
+  for(let col=0;col<base.length;col++)for(let index=0;index<base[col].length;index++){
+    expect(Math.abs(collapsed[col][index].y-base[col][index].y)).toBeLessThan(.2);
+    expect(Math.abs(collapsed[col][index].height-base[col][index].height)).toBeLessThan(.2);
+  }
+}
+
 test("desktop dashboard uses available columns, top navigation, 5px cards and centered settings",async ({page})=>{
   await page.setViewportSize({width:1440,height:950});
   await mock(page);
-  const boxes=await page.locator(".overview-grid > .card").evaluateAll(cards=>cards.map(el=>el.getBoundingClientRect().toJSON()));
-  expect(boxes.length).toBeGreaterThan(5);
-  expect(Math.abs(boxes[0].y-boxes[1].y)).toBeLessThan(2);
-  expect(Math.abs(boxes[1].y-boxes[2].y)).toBeLessThan(2);
-  expect(boxes[2].right-boxes[0].left).toBeGreaterThan(1300);
-  expect(await page.locator(".overview-grid > .card").first().evaluate(el=>getComputedStyle(el).borderRadius)).toBe("5px");
+  await expect(page.getByText("37%",{exact:true})).toBeVisible();
+  const columns=await columnGeometry(page);
+  expect(columns.map(column=>column.map(card=>card.title))).toEqual([
+    ["Server","System","Power","Users"],
+    ["Motherboard","Parity","Disk Location","Containers & VMs"],
+    ["Processor","Interface","GPU","Notifications"],
+  ]);
+  assertCompactColumns(columns);
+  expect(Math.abs(columns[0][0].y-columns[1][0].y)).toBeLessThan(2);
+  expect(Math.abs(columns[1][0].y-columns[2][0].y)).toBeLessThan(2);
+  expect(columns[2][0].right-columns[0][0].x).toBeGreaterThan(1300);
+  expect(await page.locator(".dashboard-column > .card").first().evaluate(el=>getComputedStyle(el).borderRadius)).toBe("5px");
   const nav=await page.locator(".tabbar").boundingBox();
-  expect(nav!.y+nav!.height).toBeLessThanOrEqual(boxes[0].y);
+  expect(nav!.y+nav!.height).toBeLessThanOrEqual(columns[0][0].y);
+  await assertProcessorExpansion(page);
   await centeredCog(page);
   if(process.env.DESKTOP_FIXTURE_SCREENSHOT) await page.screenshot({path:process.env.DESKTOP_FIXTURE_SCREENSHOT,fullPage:true});
   await page.getByRole("button",{name:"Docker",exact:true}).click();
@@ -71,9 +126,14 @@ test("desktop dashboard uses available columns, top navigation, 5px cards and ce
 test("phone retains single column, bottom navigation and centered settings",async ({page})=>{
   await page.setViewportSize({width:390,height:844});
   await mock(page);
-  const boxes=await page.locator(".overview-grid > .card").evaluateAll(cards=>cards.map(el=>el.getBoundingClientRect().toJSON()));
-  expect(boxes[1].y).toBeGreaterThanOrEqual(boxes[0].bottom);
-  expect(boxes[0].x).toBe(boxes[1].x);
+  await expect(page.getByText("37%",{exact:true})).toBeVisible();
+  const columns=await columnGeometry(page);
+  expect(columns.map(column=>column.map(card=>card.title))).toEqual([[
+    "Server","Motherboard","Processor","System","Parity","Interface","Power","Disk Location","GPU","Users","Containers & VMs","Notifications",
+  ]]);
+  assertCompactColumns(columns);
+  await assertProcessorExpansion(page);
+  await page.evaluate(()=>window.scrollTo(0,0));
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   const nav=await page.locator(".tabbar").boundingBox();
   expect(nav!.y).toBeGreaterThan(700);
