@@ -14,7 +14,13 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         navigateFallback: "/index.html",
+        navigateFallbackDenylist: [/^\/terminal-api\//],
         runtimeCaching: [
+          {
+            // Terminal authorization and settings must not use the app shell or offline cache.
+            urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/terminal-api/"),
+            handler: "NetworkOnly",
+          },
           // Never serve a cached authentication or identity check for a terminal connection.
           {
             urlPattern: ({ sameOrigin, request, url }) => sameOrigin && request.method === "GET" &&
