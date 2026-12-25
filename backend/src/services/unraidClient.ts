@@ -5,14 +5,13 @@ import { loadServer, type StoredServer } from "./secretStore.js";
 import type {
   ArrayResponse,
   DockerResponse,
-  OverviewResponse,
   SharesResponse,
   VmsResponse,
   UnassignedDevices,
 } from "../types/api.js";
-import { mapArray, mapDocker, mapOverview, mapVms } from "./mappers.js";
+import { mapArray, mapDocker, mapVms } from "./mappers.js";
 import { withLegacyFolderView } from "./legacyFolderView.js";
-import { mapNativeDashboard,readDiskLocation,readUnassignedDevices,mapUnassigned } from "./nativeDashboard.js";
+import { readUnassignedDevices,mapUnassigned } from "./nativeDashboard.js";
 
 type GqlPayload<T> = { data?: T; errors?: Array<{ message: string }> };
 type RawResponse = { statusCode: number; headers: IncomingHttpHeaders; body: Buffer };
@@ -332,78 +331,6 @@ export async function resolveServerName(
 // auth, server, and resolver failures are real failures, not evidence of an old API.
 export function isSchemaCompatibilityError(error: unknown): boolean {
   return error instanceof Error && /Cannot query field|Unknown argument|Unknown type|Unknown field|must have a selection of subfields|must not have a selection|is not defined by type/i.test(error.message);
-}
-
-async function queryOverviewCore(server: StoredServer): Promise<unknown> {
-  const queries = [
-    "query OverviewCore { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } metrics { cpu { percentTotal cpus { percentTotal } } memory { percentTotal used total free available buffcache } } array { state capacity { kilobytes { used free total } } parityCheckStatus { date duration speed status progress errors running } } }",
-    "query OverviewCoreCompatible { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } metrics { cpu { percentTotal } memory { percentTotal used total free available buffcache } } array { state capacity { kilobytes { used free total } } parityCheckStatus { date duration speed status progress errors running } } }",
-    "query OverviewCoreFallback { vars { name version regTy } info { time cpu { brand cores threads speed } os { distro kernel hostname uptime } } metrics { cpu { percentTotal } memory { percentTotal used total free } } array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } } }",
-  ];
-  let failure:unknown;
-  for (const query of queries) {
-    try { return await gqlRequest<unknown>(query, {}, server); }
-    catch(error) { if(!isSchemaCompatibilityError(error)) throw error; failure=error; }
-  }
-  throw failure;
-}
-export async function fetchOverviewCore(selected?:StoredServer): Promise<OverviewResponse> {
-  const server=selected??await loadServer();
-  if(!server)throw new Error("Server not configured yet.");
-  const core=await queryOverviewCore(server);
-  const metrics=(core as {metrics?:{cpu?:{percentTotal?:unknown};memory?:{percentTotal?:unknown;used?:unknown;total?:unknown}}}).metrics;
-  return {
-    ...mapOverview({core}),
-    dashboard:mapNativeDashboard(core,null,null),
-    availability:{
-      cpu:metrics?.cpu?.percentTotal!=null,
-      memory:metrics?.memory?.percentTotal!=null || (metrics?.memory?.used!=null && metrics?.memory?.total!=null),
-      notifications:false,power:false,accessUrls:false,
-    },
-  };
-}
-export type OverviewDetails = Pick<OverviewResponse,"dashboard"|"availability"|"ups"|"accessUrls"|"notifications"|"unreadNotifications"|"dockerSummary"|"vmSummary">;
-export async function fetchOverviewDetails(selected?:StoredServer):Promise<OverviewDetails> {
-  const server=selected??await loadServer();
-  if(!server)throw new Error("Server not configured yet.");
-  // Do not fan out optional resolvers on an already busy native API. If a
-  // request cannot reach it, stop this batch instead of multiplying timeouts.
-  const optional=async(query:string):Promise<unknown>=>{
-    try{return await gqlRequest<unknown>(query,{},server);}
-    catch(error){
-      if(error instanceof Error && /Unable to reach Unraid GraphQL endpoint|No data returned by Unraid GraphQL API|Unraid request failed: 5/i.test(error.message))throw error;
-      return null;
-    }
-  };
-  const extras=await optional("query NativeDashboard { info { display { case { base64 } } system { manufacturer model version } os { arch uefi } baseboard { version memSlots memMax } cpu { socket speedmin speedmax packages { totalPower temp } } primaryNetwork { name } networkInterfaces { name description speed duplex mtu internal virtual operstate ipv4Addresses { address } } devices { gpu { id type vendorname productid } } } }") as Record<string,unknown>|null;
-  const identity=await optional("query DashboardIdentity { me { name } }") as Record<string,unknown>|null;
-  const locations=await readDiskLocation(server.id);
-  const notificationCounts=await optional("query OverviewNotificationsOverview { notifications { overview { unread { info warning alert total } } } }") as {notifications?:{overview?:unknown}}|null;
-  const notificationList=await optional("query OverviewNotificationsList { notifications { warningsAndAlerts { id title importance timestamp description } } }") as {notifications?:{warningsAndAlerts?:unknown}}|null;
-  const fallback=notificationList?null:await optional("query OverviewNotificationsListFallback { notifications { list(filter: { type: UNREAD, offset: 0, limit: 25 }) { id title importance timestamp description } } }") as {notifications?:{list?:unknown}}|null;
-  const network=await optional("query OverviewNetwork { network { accessUrls { type name ipv4 ipv6 } } }");
-  const ups=await optional("query OverviewUps { upsDevices { id name model status battery { chargeLevel estimatedRuntime health } power { inputVoltage outputVoltage loadPercentage } } }");
-  // The dashboard needs counts, not full Docker and VM inventories or organizer metadata.
-  const docker=await optional("query DashboardDockerCount { docker { containers { id state status } } }") as {docker?:{containers?:unknown}}|null;
-  const vms=await optional("query DashboardVmCount { vms { domains { id state } } }") as {vms?:{domains?:unknown}}|null;
-  const notifications={notifications:{overview:notificationCounts?.notifications?.overview,warningsAndAlerts:notificationList?.notifications?.warningsAndAlerts??fallback?.notifications?.list}};
-  const mapped=mapOverview({notifications,network,ups});
-  return {
-    dashboard:mapNativeDashboard(null,{...extras,...identity},locations),
-    availability:{notifications:Boolean(notificationCounts?.notifications?.overview),power:ups!==null,accessUrls:network!==null},
-    notifications:mapped.notifications,unreadNotifications:mapped.unreadNotifications,ups:mapped.ups,accessUrls:mapped.accessUrls,
-    dockerSummary:Array.isArray(docker?.docker?.containers)?(()=>{const rows=mapDocker(docker).containers;return {running:rows.filter(r=>r.status==="running").length,stopped:rows.filter(r=>r.status==="stopped").length};})():null,
-    vmSummary:Array.isArray(vms?.vms?.domains)?mapVms(vms).summary:null,
-  };
-}
-export async function fetchOverview(): Promise<OverviewResponse> {
-  const server=await loadServer();
-  if(!server)throw new Error("Server not configured yet.");
-  const core=await fetchOverviewCore(server);
-  const details=await fetchOverviewDetails(server).catch(()=>null);
-  if(!details)return core;
-  return {...core,...details,availability:{...core.availability,...details.availability},
-    dashboard:details.dashboard?{...details.dashboard,cpu:{...details.dashboard.cpu,logicalLoads:core.dashboard?.cpu.logicalLoads??[]}}:core.dashboard};
 }
 
 export async function fetchArray(): Promise<ArrayResponse> {

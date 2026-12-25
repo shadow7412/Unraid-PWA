@@ -46,7 +46,7 @@ type SectionState="loading"|"ready"|"stale"|"unavailable";
 type Raw=Record<string,unknown>;
 const object=(value:unknown):Raw=>value&&typeof value==="object"&&!Array.isArray(value)?value as Raw:{};
 type Entry={data:Raw|null;updatedAt:number|null;attemptedAt:number|null;retryAt:number;failed:boolean;variant:number|null;generation:number;dirty:boolean};
-type ProfileCache={fingerprint:string;sections:Record<Section,Entry>;refreshing:boolean;nextAllowedAt:number;transportFailures:number;locations:Awaited<ReturnType<typeof readDiskLocation>>;rendered:{overview:ReturnType<typeof buildOverview>}|null};
+type ProfileCache={fingerprint:string;sections:Record<Section,Entry>;refreshing:boolean;nextAllowedAt:number;transportFailures:number;locations:Awaited<ReturnType<typeof readDiskLocation>>;rendered:{overview:ReturnType<typeof buildOverview>}|null;compatibleRendered:{mask:string;overview:ReturnType<typeof buildOverview>}|null};
 const ORDER:Section[]=["identity","totals","storage","cores","notifications","power","docker","vms","network","users","hardware"];
 const profiles=new Map<string,ProfileCache>();
 function entry():Entry{return{data:null,updatedAt:null,attemptedAt:null,retryAt:0,failed:false,variant:null,generation:0,dirty:false};}
@@ -54,7 +54,7 @@ function profileCache(server:StoredServer):ProfileCache {
   const fingerprint=nativeProfileFingerprint(server);
   const prior=profiles.get(server.id);
   if(prior?.fingerprint===fingerprint)return prior;
-  const result:ProfileCache={fingerprint,sections:Object.fromEntries(ORDER.map(section=>[section,entry()])) as Record<Section,Entry>,refreshing:false,nextAllowedAt:0,transportFailures:0,locations:null,rendered:null};
+  const result:ProfileCache={fingerprint,sections:Object.fromEntries(ORDER.map(section=>[section,entry()])) as Record<Section,Entry>,refreshing:false,nextAllowedAt:0,transportFailures:0,locations:null,rendered:null,compatibleRendered:null};
   profiles.set(server.id,result);
   return result;
 }
@@ -113,8 +113,8 @@ async function refresh(server:StoredServer,cache:ProfileCache,interval:number,re
         // An archive or profile change may invalidate this result while in flight.
         if(state.generation!==generation||profiles.get(server.id)!==cache)continue;
         state.data=data;state.updatedAt=Date.now();state.failed=false;state.retryAt=0;state.dirty=false;
-        cache.transportFailures=0;cache.rendered=null;
-        if(section==="hardware"){cache.locations=await readDiskLocation(server.id);cache.rendered=null;}
+        cache.transportFailures=0;cache.rendered=null;cache.compatibleRendered=null;
+        if(section==="hardware"){cache.locations=await readDiskLocation(server.id);cache.rendered=null;cache.compatibleRendered=null;}
       }catch(error){
         state.failed=true;
         state.retryAt=Date.now()+delay(section,interval,cache);
@@ -137,9 +137,10 @@ function sectionStatus(section:Section,interval:number,cache:ProfileCache,now:nu
   return {state:e.failed||!requested||(!cache.refreshing&&now<cache.nextAllowedAt)?"unavailable":"loading",updatedAt:null};
 }
 const numberPresent=(v:unknown):boolean=>(typeof v==="number"&&Number.isFinite(v))||(typeof v==="string"&&v.trim()!==""&&Number.isFinite(Number(v)));
-function buildOverview(cache:ProfileCache){
-  const section=(key:Section)=>cache.sections[key].data??{};
-  if(!ORDER.some(key=>cache.sections[key].data!==null))return null;
+function buildOverview(cache:ProfileCache,visible?:ReadonlySet<Section>){
+  const included=(key:Section)=>!visible||visible.has(key);
+  const section=(key:Section)=>included(key)?cache.sections[key].data??{}:{};
+  if(!ORDER.some(key=>included(key)&&cache.sections[key].data!==null))return null;
   const info=object(section("hardware").info);
   const cpu=object(info.cpu), metrics=object(section("totals").metrics), cpuMetrics=object(metrics.cpu), memory=object(metrics.memory);
   const array=object(section("storage").array), capacity=object(object(array.capacity).kilobytes), parity=object(array.parityCheckStatus);
@@ -151,7 +152,7 @@ function buildOverview(cache:ProfileCache){
   const core={vars:section("identity").vars,info,metrics,array};
   const mapped=mapOverview({core,notifications:{notifications:{overview:notification.overview,warningsAndAlerts:warnings}},network:{network:{accessUrls:Array.isArray(network.accessUrls)?network.accessUrls.filter(v=>v&&typeof v==="object"):[]}},ups:{upsDevices:rawUps}});
   const perCore=object(object(section("cores").metrics).cpu).cpus;
-  const dashboard=mapNativeDashboard({metrics:{cpu:{cpus:perCore}}},{info,me:section("users").me},cache.locations);
+  const dashboard=mapNativeDashboard({metrics:{cpu:{cpus:perCore}}},{info,me:section("users").me},included("hardware")?cache.locations:null);
   const memoryKnown=numberPresent(memory.percentTotal)||(numberPresent(memory.total)&&(numberPresent(memory.used)||numberPresent(memory.available)));
   const arrayKnown=numberPresent(capacity.used)&&numberPresent(capacity.total)&&Number(capacity.total)>0;
   const docker=section("docker"), vms=section("vms");
@@ -181,6 +182,45 @@ export function readProgressiveOverview(server:StoredServer,intervalMs:unknown,i
   // case-image decoding and inventory mapping for each polling device.
   cache.rendered??={overview:buildOverview(cache)};
   return {overview:cache.rendered.overview,sections:Object.fromEntries(ORDER.map(section=>[section,sectionStatus(section,interval,cache,now,requested.includes(section))])),refreshing:cache.refreshing};
+}
+/**
+ * Older installed clients must not run their previous monolithic queries:
+ * they participate in the very same profile-scoped refresh and receive a
+ * non-blocking projection in the original shape. They cannot display per-
+ * section staleness, so withdraw stale sensor values and notification actions.
+ * A previous server identity may identify the cached profile, with its true
+ * timestamp/state; no other stale telemetry is presented as a current sample.
+ */
+export function readCompatibleOverview(server:StoredServer,part:"core"|"details"|"full",intervalMs?:unknown){
+  const snapshot=readProgressiveOverview(server,intervalMs);
+  const cache=profileCache(server);
+  const visible=new Set(ORDER.filter(key=>snapshot.sections[key].state==="ready"||
+    (key==="identity"&&snapshot.sections[key].updatedAt!==null)));
+  const mask=ORDER.filter(key=>visible.has(key)).join(",");
+  if(cache.compatibleRendered?.mask!==mask){
+    cache.compatibleRendered={mask,overview:buildOverview(cache,visible)};
+  }
+  const overview=cache.compatibleRendered.overview;
+  const metadata={sections:snapshot.sections,refreshing:snapshot.refreshing};
+  if(!overview)return{overview:null,metadata};
+  const states=ORDER.filter(key=>key!=="cores").map(key=>snapshot.sections[key].state);
+  const detailsState=states.includes("stale")?"stale":states.includes("loading")?"loading":states.includes("unavailable")?"unavailable":"ready";
+  if(part!=="details")return{overview:{...overview,
+    // Older dashboard builds render the array usage bar whenever "used" is
+    // truthy. An absent value must not become a misleading zero-width bar.
+    arrayUsed:overview.arrayUsagePercent===null?null:overview.arrayUsed,
+    ...metadata,detailsState},metadata};
+  const {dashboard,availability,ups,accessUrls,notifications,unreadNotifications,dockerSummary,vmSummary}=overview;
+  // Do not replace the legacy client's separately fetched CPU/memory status.
+  return{overview:{dashboard,availability:{notifications:availability.notifications,power:availability.power,accessUrls:availability.accessUrls},
+    ups,accessUrls,notifications,unreadNotifications,dockerSummary,vmSummary,...metadata,detailsState},metadata};
+}
+export function hasCurrentProgressiveNotification(server:StoredServer,id:string):boolean{
+  const cache=profileCache(server),state=cache.sections.notifications;
+  if(sectionStatus("notifications",DETAILS_INTERVAL,cache,Date.now(),true).state!=="ready"||!state.data)return false;
+  const n=object(state.data.notifications);
+  const list=Array.isArray(n.warningsAndAlerts)?n.warningsAndAlerts:Array.isArray(n.list)?n.list:[];
+  return list.some(item=>object(item).id===id);
 }
 export function invalidateProgressiveNotifications(serverId:string):void{
   const cached=profiles.get(serverId);
