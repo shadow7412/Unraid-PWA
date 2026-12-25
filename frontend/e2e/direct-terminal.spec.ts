@@ -234,3 +234,32 @@ test.describe("touch terminal",()=>{
     await expect.poll(async()=> (await page.locator(".tabbar").boundingBox())!.y + (await page.locator(".tabbar").boundingBox())!.height).toBeLessThanOrEqual(450);
   });
 });
+
+
+test("install manifest loads the existing auth cookie and provides standalone raster icons",async({page,context,baseURL})=>{
+  await context.addCookies([{name:"fixture-session",value:"authenticated",url:baseURL!}]);
+  const manifestRequests:string[]=[];
+  await page.route("**/manifest.webmanifest",async route=>{
+    const headers=await route.request().allHeaders();
+    manifestRequests.push(headers.cookie??"");
+    if (!headers.cookie?.includes("fixture-session=authenticated")) {
+      await route.fulfill({status:401,body:"Authentication required"});
+    } else await route.continue();
+  });
+  await fixture(page);
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("crossorigin","use-credentials");
+  const client=await context.newCDPSession(page);
+  const {data,errors}=await client.send("Page.getAppManifest");
+  expect(errors.filter((error:{critical:boolean})=>error.critical)).toEqual([]);
+  expect(manifestRequests.some(cookie=>cookie.includes("fixture-session=authenticated"))).toBe(true);
+  const manifest=JSON.parse(data!);
+  expect(manifest).toMatchObject({id:"/",scope:"/",start_url:"/",display:"standalone"});
+  for (const n of [192,512]) {
+    const icon=manifest.icons.find((item:{sizes:string;type:string})=>item.sizes===`${n}x${n}`&&item.type==="image/png");
+    expect(icon).toBeTruthy();
+    const dimensions=await page.evaluate(async(src:string)=>{
+      const image=new Image(); image.src=src; await image.decode(); return [image.naturalWidth,image.naturalHeight];
+    },icon.src);
+    expect(dimensions).toEqual([n,n]);
+  }
+});
