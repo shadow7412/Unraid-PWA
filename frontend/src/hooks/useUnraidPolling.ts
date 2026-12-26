@@ -92,7 +92,7 @@ export function useUnraidPolling(input:Input):void {
       void refresh();
     }
     function onOffline(){restartPending=false;input.setOffline(true);controller?.abort();}
-    function onVisibility(){if(!hidden()){window.clearTimeout(timer);void refresh();}}
+    function onVisibility(){if(!hidden()){window.clearTimeout(timer);if(controller){restartPending=true;return;}void refresh();}}
     window.addEventListener("online",onOnline);window.addEventListener("offline",onOffline);document.addEventListener("visibilitychange",onVisibility);
     void refresh();
     return()=>{stopped=true;controller?.abort();window.clearTimeout(timer);window.removeEventListener("online",onOnline);window.removeEventListener("offline",onOffline);document.removeEventListener("visibilitychange",onVisibility);};

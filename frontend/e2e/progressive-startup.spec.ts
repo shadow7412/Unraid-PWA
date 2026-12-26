@@ -270,6 +270,29 @@ for(const viewport of [{width:1360,height:900},{width:390,height:844}]){
   });
 }
 
+test("visibility refresh arriving during a configuration request is coalesced, not lost",async({page})=>{
+  let current=server;
+  await fixture(page,{server:()=>current});
+  let release!:()=>void;
+  let entered!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const started=new Promise<void>(resolve=>{entered=resolve;});
+  let calls=0;
+  await page.route("**/api/servers",async route=>{
+    const original=current;
+    if(++calls===1){entered();await gate;}
+    await route.fulfill({json:{activeServerId:original.id,servers:[original]}});
+  });
+  await page.goto("/");
+  await started;
+  await expect(page.getByRole("heading",{name:"Fixture host"})).toBeVisible();
+  current={...server,id:"other",name:"Other server",baseUrl:"http://other.test"};
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  release();
+  await expect(page.getByRole("heading",{name:"Other server"})).toBeVisible({timeout:1500});
+  await expect.poll(()=>calls).toBe(2);
+});
+
 test("real same-profile unavailable replacement clears only its section; profile/scope changes discard retained samples",async({page})=>{
   let current=server;
   let scopes=["docker:update_any"];
