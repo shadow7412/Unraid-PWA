@@ -8,7 +8,6 @@ import { mapNativeDashboard,readDiskLocation } from "./nativeDashboard.js";
 // already refreshed every 30 seconds. Use those cadences for server coalescing.
 const DETAILS_INTERVAL=30_000;
 const MAX_BACKOFF=60_000;
-const STATIC_INTERVAL=600_000; // hardware identity/artwork/layout changes infrequently
 const OPTIONAL_RETRY=300_000; // avoid hammering a repeatedly failing 15s resolver
 export function normalizeOverviewInterval(value:unknown):number {
   const n=typeof value==="string"&&value.trim()?Number(value):typeof value==="number"?value:NaN;
@@ -29,12 +28,16 @@ const SECTION_QUERIES = {
   ],
   cores:["query DashboardLogicalCpus { metrics { cpu { cpus { percentTotal } } } }"],
   hardware:[
-    "query DashboardHardware { info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } }",
-    "query DashboardHardwareFallback { info { time cpu { brand cores threads speed } os { distro kernel hostname uptime } } }",
+    "query DashboardHardware { info { cpu { brand cores threads speed } os { distro platform kernel hostname } baseboard { manufacturer model } } }",
+    "query DashboardHardwareFallback { info { cpu { brand cores threads speed } os { distro kernel hostname } } }",
   ],
   board:["query DashboardBoard { info { system { manufacturer model version } os { arch uefi } baseboard { version memSlots memMax } cpu { socket speedmin speedmax } } }"],
   case:["query DashboardCase { info { display { case { base64 } } } }"],
-  interfaces:["query DashboardInterfaces { info { primaryNetwork { name } networkInterfaces { name description speed duplex mtu internal virtual operstate ipv4Addresses { address } } } }"],
+  interfaces:[
+    "query DashboardInterfacesCompatible { info { devices { network { iface model vendor virtual speed dhcp } } } }",
+    "query DashboardInterfaces { info { primaryNetwork { name } networkInterfaces { name description speed duplex mtu internal virtual operstate ipv4Addresses { address } } } }",
+  ],
+  uptime:["query DashboardUptime { info { time os { uptime } } }"],
   gpu:["query DashboardGpu { info { devices { gpu { id type vendorname productid } } } }"],
   package:["query DashboardCpuPackage { info { cpu { packages { totalPower temp } } } }"],
   network:["query DashboardAccessUrls { network { accessUrls { type name ipv4 ipv6 } } }"],
@@ -54,9 +57,9 @@ type Raw=Record<string,unknown>;
 const object=(value:unknown):Raw=>value&&typeof value==="object"&&!Array.isArray(value)?value as Raw:{};
 type Entry={data:Raw|null;updatedAt:number|null;attemptedAt:number|null;retryAt:number;failed:boolean;variant:number|null;generation:number;dirty:boolean};
 type ProfileCache={fingerprint:string;sections:Record<Section,Entry>;refreshing:boolean;optionalRefreshing:boolean;nextAllowedAt:number;transportFailures:number;locations:Awaited<ReturnType<typeof readDiskLocation>>;rendered:{overview:ReturnType<typeof buildOverview>}|null;compatibleRendered:{mask:string;overview:ReturnType<typeof buildOverview>}|null};
-const ORDER:Section[]=["identity","totals","storage","cores","notifications","power","docker","vms","network","users","hardware","board","case","interfaces","gpu","package"];
-const OPTIONAL:ReadonlySet<Section>=new Set(["hardware","board","case","interfaces","gpu","package"]);
-const STATIC:ReadonlySet<Section>=new Set(["board","case","gpu"]);
+const ORDER:Section[]=["identity","totals","storage","cores","notifications","power","docker","vms","network","users","hardware","board","case","interfaces","gpu","package","uptime"];
+const OPTIONAL:ReadonlySet<Section>=new Set(["hardware","board","case","interfaces","gpu","package","uptime"]);
+const STATIC:ReadonlySet<Section>=new Set(["hardware","board","case","gpu"]);
 const profiles=new Map<string,ProfileCache>();
 function entry():Entry{return{data:null,updatedAt:null,attemptedAt:null,retryAt:0,failed:false,variant:null,generation:0,dirty:false};}
 function profileCache(server:StoredServer):ProfileCache {
@@ -68,7 +71,7 @@ function profileCache(server:StoredServer):ProfileCache {
   return result;
 }
 function delay(section:Section,interval:number,cache:ProfileCache):number{
-  if(STATIC.has(section))return STATIC_INTERVAL;
+  if(STATIC.has(section))return Infinity; // confirmed static metadata lives for the saved profile/process
   if(section==="totals"||section==="cores")return interval;
   if(section==="storage"&&object(object(cache.sections.storage.data?.array).parityCheckStatus).running===true)return interval;
   return DETAILS_INTERVAL;
@@ -83,7 +86,8 @@ function validSection(section:Section,value:Raw):boolean {
     case "totals":return Object.keys(object(value.metrics)).length>0;
     case "cores":return Array.isArray(object(object(value.metrics).cpu).cpus);
     case "storage":return Object.keys(object(value.array)).length>0;
-    case "hardware":case "board":case "case":case "interfaces":case "gpu":case "package":return Object.keys(object(value.info)).length>0;
+    case "interfaces":return Array.isArray(object(value.info).networkInterfaces)||Array.isArray(object(object(value.info).devices).network);
+    case "hardware":case "board":case "case":case "gpu":case "package":case "uptime":return Object.keys(object(value.info)).length>0;
     case "network":return Array.isArray(object(value.network).accessUrls);
     case "notifications":return Object.keys(object(value.notifications)).length>0;
     case "power":return Array.isArray(value.upsDevices);
@@ -128,8 +132,8 @@ async function refresh(server:StoredServer,cache:ProfileCache,interval:number,re
         notifyTelemetryChange(server.id);
       }catch(error){
         state.failed=true;
-        state.retryAt=Date.now()+delay(section,interval,cache);
-        if(optional){state.retryAt=Date.now()+Math.max(OPTIONAL_RETRY,delay(section,interval,cache));notifyTelemetryChange(server.id);continue;}
+        state.retryAt=Date.now()+(STATIC.has(section)?OPTIONAL_RETRY:delay(section,interval,cache));
+        if(optional){state.retryAt=Date.now()+Math.max(OPTIONAL_RETRY,STATIC.has(section)?OPTIONAL_RETRY:delay(section,interval,cache));notifyTelemetryChange(server.id);continue;}
         if(transportFailure(error)){
           cache.transportFailures++;
           // Abort this batch if native transport is unavailable; don't multiply
@@ -154,8 +158,10 @@ function buildOverview(cache:ProfileCache,visible?:ReadonlySet<Section>){
   const section=(key:Section)=>included(key)?cache.sections[key].data??{}:{};
   if(!ORDER.some(key=>included(key)&&cache.sections[key].data!==null))return null;
   const basic=object(section("hardware").info), board=object(section("board").info), packages=object(section("package").info);
-  const info={...basic,...board,...object(section("case").info),...object(section("interfaces").info),...object(section("gpu").info),
-    cpu:{...object(basic.cpu),...object(board.cpu),...object(packages.cpu)},os:{...object(basic.os),...object(board.os)},baseboard:{...object(basic.baseboard),...object(board.baseboard)}};
+  const interfaces=object(section("interfaces").info),gpu=object(section("gpu").info),uptime=object(section("uptime").info);
+  const info={...basic,...board,...object(section("case").info),...interfaces,...gpu,...uptime,
+    devices:{...object(interfaces.devices),...object(gpu.devices)},cpu:{...object(basic.cpu),...object(board.cpu),...object(packages.cpu)},
+    os:{...object(basic.os),...object(board.os),...object(uptime.os)},baseboard:{...object(basic.baseboard),...object(board.baseboard)}};
   const cpu=object(info.cpu), metrics=object(section("totals").metrics), cpuMetrics=object(metrics.cpu), memory=object(metrics.memory);
   const array=object(section("storage").array), capacity=object(object(array.capacity).kilobytes), parity=object(array.parityCheckStatus);
   const notification=object(section("notifications").notifications);

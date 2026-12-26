@@ -7,6 +7,7 @@ import { ProgressBar } from "../ProgressBar";
 import { SectionHeader } from "../SectionHeader";
 import { UnassignedDevices } from "./UnassignedDevices";
 import { PhysicalBayMap } from "./PhysicalBayMap";
+import { arrayActionForState } from "../../lib/arrayAction";
 
 type Device = ArrayData["devices"][number];
 type ArrayTabProps = {
@@ -45,6 +46,7 @@ function DiskGroup({title,devices,empty}:{title:string;devices:Device[];empty:st
   </FrostedCard>;
 }
 export function ArrayTab({arrayData,canWriteControls,onRequestArrayAction,activeServerId,serverBaseUrl}:ArrayTabProps){
+  const action=arrayActionForState(arrayData.state);
   const sorted=useMemo(()=>[...arrayData.devices].sort((a,b)=>deviceLabel(a).localeCompare(deviceLabel(b),undefined,{numeric:true,sensitivity:"base"})),[arrayData.devices]);
   const parityDisks=sorted.filter(d=>d.isParity), arrayDisks=sorted.filter(d=>!d.isParity&&d.diskType==="array"), poolDisks=sorted.filter(d=>!d.isParity&&d.diskType==="pool");
   return <div className="array-page-grid compact-storage">
@@ -56,7 +58,7 @@ export function ArrayTab({arrayData,canWriteControls,onRequestArrayAction,active
           <div className="row"><strong>{arrayData.state}</strong><small>{arrayData.capacity.used} used · {arrayData.capacity.free} free · {arrayData.capacity.total} total</small></div>
           {arrayData.capacity.total!=="-"&&<ProgressBar value={arrayData.capacity.usagePercent} showPercentage/>}
         </div>
-        <div className="actions"><button disabled={!canWriteControls} onClick={()=>onRequestArrayAction("start")}>Start array</button><button disabled={!canWriteControls} onClick={()=>onRequestArrayAction("stop")}>Stop array</button></div>
+        {action&&<div className="actions"><button disabled={!canWriteControls} onClick={()=>onRequestArrayAction(action)}>{action==="start"?"Start array":"Stop array"}</button></div>}
       </div>
       <FrostedCard className="storage-group">
         <SectionHeader title="Parity disks" right={<BadgePill value={parityDisks.length}/>}/>

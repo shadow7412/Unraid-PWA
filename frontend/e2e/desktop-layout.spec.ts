@@ -98,7 +98,7 @@ test("desktop dashboard uses available columns, top navigation, 5px cards and ce
   const columns=await columnGeometry(page);
   expect(columns.map(column=>column.map(card=>card.title))).toEqual([
     ["Server","System","Power","Users"],
-    ["Motherboard","Parity","Disk Location","Containers & VMs"],
+    ["Motherboard","Parity","Disk Location","Docker & VMs"],
     ["Processor","Interface","GPU","Notifications"],
   ]);
   assertCompactColumns(columns);
@@ -129,7 +129,7 @@ test("phone retains single column, bottom navigation and centered settings",asyn
   await expect(page.getByText("37%",{exact:true})).toBeVisible();
   const columns=await columnGeometry(page);
   expect(columns.map(column=>column.map(card=>card.title))).toEqual([[
-    "Server","Motherboard","Processor","System","Parity","Interface","Power","Disk Location","GPU","Users","Containers & VMs","Notifications",
+    "Server","Motherboard","Processor","System","Parity","Interface","Power","Disk Location","GPU","Users","Docker & VMs","Notifications",
   ]]);
   assertCompactColumns(columns);
   await assertProcessorExpansion(page);
@@ -197,11 +197,11 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
   await page.getByRole("button",{name:"Configure bays"}).click();
   await expect(page.getByRole("dialog",{name:"Edit physical bays"})).toBeVisible();
   await expect.poll(()=>calls).toBe(1);
-  await page.getByRole("button",{name:"Add bay"}).click();
-  await page.getByRole("button",{name:"Add bay"}).click();
+  await page.getByLabel("Rows",{exact:true}).fill("1");
   await page.getByLabel("Columns",{exact:true}).fill("2");
-  await page.getByLabel("Bay 1 label").fill("Upper left");
-  await page.getByLabel("Bay 2 label").fill("Upper right");
+  await page.getByRole("button",{name:"Apply grid"}).click();
+  await expect(page.getByRole("button",{name:"Add bay"})).toHaveCount(0);
+  await expect(page.getByLabel("Bay 1 label")).toHaveCount(0);
   await page.getByLabel("Bay 1 disk serial").selectOption("SERIAL-A");
   await expect(page.getByLabel("Bay 2 disk serial").locator('option[value="SERIAL-A"]')).toHaveCount(0);
   await page.getByLabel("Bay 2 disk serial").selectOption("SERIAL-B");
@@ -216,13 +216,13 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
   variant=1;
   await page.getByRole("button",{name:"Refresh physical inventory"}).click();
   await expect(bays.first()).toContainText("Fixture A"); // kernel renumbering does not change bay assignment
-  await expect(bays.last()).toContainText("Not in last inventory");
+  await expect(bays.last()).toContainText("Not detected");
   await expect(page.locator(".bay-unmapped")).toContainText("Replacement");
   variant=2;
   await page.getByRole("button",{name:"Refresh physical inventory"}).click();
-  await expect(page.locator(".bay-caption")).toContainText("Physical inventory unavailable");
+  await expect(page.locator(".bay-age")).toHaveAttribute("data-state","unavailable");
   await expect(bays.first()).toContainText("Fixture A");
-  await expect(bays.last()).toContainText("Not in last inventory");
+  await expect(bays.last()).toContainText("Not detected");
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   if(process.env.STORAGE_MOBILE_SCREENSHOT)await page.screenshot({path:process.env.STORAGE_MOBILE_SCREENSHOT,fullPage:true});
@@ -233,15 +233,27 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
   await expect(bays.last()).toContainText("Fixture B"); // shared mapping remained
   expect(shared.layout.bays.length).toBe(2);
   await page.getByRole("button",{name:"Edit physical bays"}).click();
-  await page.getByLabel("Bay 1 label").fill("My unsaved edit");
-  shared={...shared,revision:crypto.randomUUID(),layout:{...shared.layout,bays:shared.layout.bays.map((b,i)=>i===0?{...b,label:"Other device edit"}:b)}};
+  await page.getByLabel("Rows",{exact:true}).fill("2");
+  await page.getByRole("button",{name:"Apply grid"}).click();
+  await expect(page.getByLabel("Bay 1 disk serial")).toHaveValue("SERIAL-A");
+  await expect(page.getByLabel("Bay 2 disk serial")).toHaveValue("SERIAL-B");
+  await expect(page.getByLabel("Bay 4 disk serial")).toHaveValue("");
+  await page.getByLabel("Rows",{exact:true}).fill("1");
+  await page.getByLabel("Columns",{exact:true}).fill("1");
+  await page.getByRole("button",{name:"Apply grid"}).click();
+  await expect(page.getByText("1 removed assignment will be unmapped on save.")).toBeVisible();
+  expect(shared.layout.bays.length).toBe(2);
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:"Edit physical bays"}).click();
+  await page.getByLabel("Bay 1 disk serial").selectOption("");
+  shared={...shared,revision:crypto.randomUUID(),layout:{...shared.layout,bays:shared.layout.bays.map((b,i)=>i===0?{...b,serial:"SERIAL-C"}:b)}};
   await page.getByRole("button",{name:"Save layout"}).click();
   await expect(page.getByRole("button",{name:"Discard draft and load saved layout"})).toBeVisible();
-  await expect(page.getByLabel("Bay 1 label")).toHaveValue("My unsaved edit");
-  await expect(bays.first()).toContainText("Other device edit");
+  await expect(page.getByLabel("Bay 1 disk serial")).toHaveValue("");
+  await expect(bays.first()).toContainText("SERIAL-C");
   await expect(page.getByRole("button",{name:"Save layout"})).toBeDisabled();
   await page.getByRole("button",{name:"Discard draft and load saved layout"}).click();
-  await expect(page.getByLabel("Bay 1 label")).toHaveValue("Other device edit");
+  await expect(page.getByLabel("Bay 1 disk serial")).toHaveValue("SERIAL-C");
   await page.getByRole("button",{name:"Cancel",exact:true}).click();
   // New browser context with no previous client storage sees the same maps.
   const other=await page.context().browser()!.newContext();
@@ -252,8 +264,56 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
     await guest.route("**/api/array/bays",route=>route.fulfill({json:shared}));
     await guest.route("**/api/array/physical",route=>route.fulfill({json:{serverId:"fixture",updatedAt:Date.now(),devices:[]}}));
     await guest.getByRole("button",{name:"Storage",exact:true}).click();
-    await expect(guest.locator(".bay-map-scroll .physical-bay").first()).toContainText("Other device edit");
+    await expect(guest.locator(".bay-map-scroll .physical-bay").first()).toContainText("SERIAL-C");
     await expect(guest.getByRole("button",{name:"Edit physical bays"})).toBeDisabled();
     await expect(guest.getByText("Owner access required to edit bays.")).toBeVisible();
   }finally{await other.close();}
+});
+
+test("Storage exposes only the applicable array action, with explicit safe confirmation",async ({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("unraid-pwa-update-interval-ms","2000"));
+  await mock(page);
+  await page.context().addCookies([{name:"unpwa_csrf",value:"fixture",url:page.url()}]);
+  let state="STOPPED";
+  const actions:string[]=[];
+  await page.route("**/api/array",route=>route.fulfill({json:{state,capacity:{used:"1 TB",free:"2 TB",total:"3 TB",usagePercent:33},parity:{status:"COMPLETED",progress:100,errors:0,running:false},devices:[]}}));
+  await page.route(/\/api\/array\/(start|stop)$/,route=>{
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-unraid-server-id"]).toBe("fixture");
+    expect(route.request().headers()["x-csrf-token"]).toBe("fixture");
+    const action=new URL(route.request().url()).pathname.split("/").at(-1)!;
+    actions.push(action);
+    state=action==="start"?"STARTED":"STOPPED";
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  const start=page.getByRole("button",{name:"Start array",exact:true}),stop=page.getByRole("button",{name:"Stop array",exact:true});
+  await expect(start).toBeEnabled();await expect(stop).toHaveCount(0);
+  await start.click();
+  const dialog=page.getByRole("dialog").filter({hasText:"Start array?"});
+  await expect(dialog).toBeVisible();await expect(dialog.getByRole("button",{name:"Cancel"})).toBeFocused();
+  expect(actions).toEqual([]);
+  await page.keyboard.press("Enter");await expect(dialog).toHaveCount(0);expect(actions).toEqual([]);
+  await start.click();
+  await dialog.getByRole("button",{name:"Confirm start array"}).click();
+  await expect.poll(()=>actions).toEqual(["start"]);
+  await expect(stop).toBeEnabled();await expect(start).toHaveCount(0);
+  await stop.click();
+  const stopDialog=page.getByRole("dialog").filter({hasText:"Stop array?"});
+  await expect(stopDialog).toContainText("interrupt services");
+  await stopDialog.getByRole("button",{name:"Cancel"}).click();expect(actions).toEqual(["start"]);
+  await stop.click();
+  await stopDialog.getByRole("button",{name:"Confirm stop array"}).click();
+  await expect.poll(()=>actions).toEqual(["start","stop"]);
+  await expect(start).toBeEnabled();
+  await start.click();
+  state="RECON_DISK";
+  await expect(dialog.getByRole("button",{name:"Confirm start array"})).toBeDisabled({timeout:7000});
+  await expect(dialog).toContainText("Array status or server changed");
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  await expect(start).toHaveCount(0);await expect(stop).toHaveCount(0);
+  state="UNKNOWN";
+  await expect(page.locator(".storage-overview-capacity strong")).toHaveText("UNKNOWN",{timeout:7000});
+  await expect(start).toHaveCount(0);await expect(stop).toHaveCount(0);
+  expect(actions).toEqual(["start","stop"]);
 });

@@ -8,7 +8,8 @@ const topLevelFields: Record<string, (keyof Overview)[]> = {
   identity: ["serverName", "unraidVersion", "licenseType"],
   totals: ["cpuPercent", "memoryPercent", "memoryUsed", "memoryTotal", "memoryAvailable", "memoryCache", "memoryFree"],
   storage: ["arrayState", "arrayUsagePercent", "arrayUsed", "arrayFree", "arrayTotal", "parity", "lastParityCheck"],
-  hardware: ["cpuModel", "cpuCores", "cpuThreads", "cpuSpeedGhz", "kernelVersion", "osDistro", "osType", "hostname", "motherboard", "uptime", "serverTime"],
+  hardware: ["cpuModel", "cpuCores", "cpuThreads", "cpuSpeedGhz", "kernelVersion", "osDistro", "osType", "hostname", "motherboard"],
+  uptime: ["uptime","serverTime"],
   network: ["accessUrls"],
   notifications: ["notifications", "unreadNotifications"],
   power: ["ups"],
@@ -43,6 +44,7 @@ export function mergeOverviewSnapshot(previous: Overview | null, snapshot: Overv
     // Copy even explicitly unavailable fields from the retained sample; never
     // accidentally substitute an unsampled numeric/string placeholder.
     for (const field of topLevelFields[key] ?? []) Object.assign(next, { [field]: previous[field] });
+    if(key==="hardware"&&!keys.has("uptime")){next.uptime=previous.uptime;next.serverTime=previous.serverTime;}
     for (const flag of availabilityFields[key] ?? []) {
       next.availability = { ...next.availability, [flag]: previous.availability?.[flag] };
     }

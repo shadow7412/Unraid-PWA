@@ -1,8 +1,9 @@
+import type {ReactNode} from "react";
 import type { LucideIcon } from "lucide-react";
 
 type Props = {
   label: string;
-  value: string;
+  value: ReactNode;
   subtitle?: string;
   icon?: LucideIcon;
 };

@@ -136,6 +136,48 @@ describe("progressive native snapshots",()=>{
       assert.equal(calls.filter(name=>name==="DashboardIdentityCore").length,1);
     },name=>name==="DashboardTotals"&&++attempts===1?{status:503,body:{errors:[{message:"busy"}]}}:response(name));
   });
+  it("samples static hardware once per profile, retries failed static metadata, and keeps runtime sensors and interface shape independent",async(t)=>{
+    let now=Date.now(),hardwareAttempts=0,totals=0;
+    t.mock.method(Date,"now",()=>now);
+    await fixture(async(profile,calls)=>{
+      let selected=profile;
+      const read=()=>readProgressiveOverview(selected,2_000,true);
+      const finish=async()=>{for(let i=0;i<500;i++){if(!read().refreshing)return;await new Promise(r=>setTimeout(r,5));}throw new Error("Fixture timed out");};
+      read();await finish();
+      assert.equal(read().sections.hardware.state,"unavailable");
+      now+=301_000;read();await finish();
+      const first=read();assert.equal(first.overview?.cpuModel,"Fixture CPU");
+      assert.equal(first.overview?.dashboard.interfaces?.[0].name,"eth0");
+      assert.deepEqual(first.overview?.dashboard.gpu,[]);
+      assert.equal(first.overview?.dashboard.cpu.packageTempC,45);
+      assert.equal(calls.filter(x=>x==="DashboardHardware").length,2);
+      assert.equal(calls.filter(x=>x==="DashboardBoard").length,1);
+      const staticAt=first.sections.hardware.updatedAt,dynamicAt=first.sections.totals.updatedAt;
+      now+=661_000;read();await finish();
+      const later=read();
+      assert.equal(later.sections.hardware.state,"ready");assert.equal(later.sections.hardware.updatedAt,staticAt);
+      assert.ok(later.sections.totals.updatedAt!>dynamicAt!);
+      assert.equal(calls.filter(x=>x==="DashboardHardware").length,2);
+      for(const op of ["DashboardBoard","DashboardCase","DashboardGpu"])assert.equal(calls.filter(x=>x===op).length,1);
+      assert.equal(calls.filter(x=>x==="DashboardInterfacesCompatible").length,3);
+      assert.equal(calls.filter(x=>x==="DashboardInterfaces").length,0);
+      assert.equal(calls.filter(x=>x==="DashboardUptime").length,3);
+      assert.equal(calls.filter(x=>x==="DashboardCpuPackage").length,3);
+      selected={...profile,apiKey:"rotated"};read();await finish();
+      assert.equal(calls.filter(x=>x==="DashboardHardware").length,3);
+      assert.equal(calls.filter(x=>x==="DashboardBoard").length,2);
+    },name=>{
+      if(name==="DashboardHardware"&&++hardwareAttempts===1)return {status:503,body:{errors:[{message:"busy"}]}};
+      if(name==="DashboardTotals")return data({metrics:{cpu:{percentTotal:++totals},memory:{percentTotal:40}}});
+      if(name==="DashboardBoard")return data({info:{baseboard:{version:"Fixture"}}});
+      if(name==="DashboardCase")return data({info:{display:{case:null}}});
+      if(name==="DashboardGpu")return data({info:{devices:{gpu:[]}}});
+      if(name==="DashboardInterfacesCompatible")return data({info:{devices:{network:[{iface:"eth0",virtual:false,speed:"1000"}]}}});
+      if(name==="DashboardCpuPackage")return data({info:{cpu:{packages:{temp:[45]}}}});
+      if(name==="DashboardUptime")return data({info:{os:{uptime:12345}}});
+      return response(name);
+    });
+  });
   it("serializes concurrent non-dashboard native requests and does not duplicate identical reads",async()=>{
     const gate=deferred();let blocked=false;
     await fixture(async(profile,calls,maximum)=>{

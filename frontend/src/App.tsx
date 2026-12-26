@@ -1,4 +1,4 @@
-import {useEffect, useState} from "react";
+import {useEffect, useState, useSyncExternalStore} from "react";
 import {terminalAvailability, type TerminalAvailability} from "./lib/directTerminal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { FrostedCard } from "./components/FrostedCard";
@@ -18,10 +18,22 @@ import { SetupForm } from "./components/app/SetupForm";
 import { SharesTab } from "./components/app/SharesTab";
 import { VmDetailsDialog } from "./components/app/VmDetailsDialog";
 import { VmsTab } from "./components/app/VmsTab";
+import { arrayActionForState } from "./lib/arrayAction";
 import { useUnraidAppController } from "./hooks/useUnraidAppController";
+
+// Match the desktop ribbon CSS, including mouse/trackpad capability. A
+// wide touchscreen keeps the same full-screen terminal and footer as mobile.
+const desktopQuery = "(min-width: 940px) and (hover: hover) and (pointer: fine)";
+const subscribeDesktop = (listener:()=>void) => {
+  const media=window.matchMedia(desktopQuery);
+  media.addEventListener("change",listener);
+  return ()=>media.removeEventListener("change",listener);
+};
+const isDesktop = ()=>window.matchMedia(desktopQuery).matches;
 
 export default function App() {
   const app = useUnraidAppController();
+  const desktop=useSyncExternalStore(subscribeDesktop,isDesktop);
   const [terminalAccess,setTerminalAccess]=useState<{serverId:string;baseUrl:string;access:TerminalAvailability;verified:boolean}|null>(null);
   const [terminalRefresh,setTerminalRefresh]=useState(0);
   const activeServer=app.activeServer;
@@ -63,7 +75,15 @@ export default function App() {
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
   const viewHasData=app.tab==="overview"?!!app.overview&&(!app.overview.sections||Object.values(app.overview.sections).some(section=>section.updatedAt!==null)):app.tab==="array"?!!app.arrayData:app.tab==="shares"?!!app.sharesData:app.tab==="docker"?!!app.docker:app.tab==="vms"?!!app.vmsData:true;
   const dataWrite=app.canWriteControls&&!app.offline&&app.dataState==="ready"&&viewHasData;
+  const pendingArray=app.pendingAction?.target==="array"?app.pendingAction:null;
+  const arrayConfirmationValid=!!pendingArray&&app.tab==="array"&&dataWrite&&
+    app.activeServerId===pendingArray.serverId&&app.profileKey===pendingArray.profileKey&&
+    arrayActionForState(app.arrayData?.state)===pendingArray.action;
   const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
+  const desktopRibbon=desktop&&app.setupDone&&!app.addServerOpen;
+  const navigation=app.setupDone&&!app.addServerOpen
+    ? <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified}/>
+    : null;
 
   useEffect(()=>{
     if (!terminalMode || !window.visualViewport) return;
@@ -82,7 +102,8 @@ export default function App() {
       <div className="gradient" />
 
       <section className="panel">
-        {!terminalMode && <AppHeader
+        {(!terminalMode||desktopRibbon) && <AppHeader
+          desktopNavigation={desktopRibbon?navigation:undefined}
           setupDone={app.setupDone}
           tab={app.tab}
           headerServerName={app.headerServerName}
@@ -97,7 +118,7 @@ export default function App() {
           onOpenSettings={() => app.setSettingsOpen(true)}
         />}
 
-        {!terminalMode && app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified} />}
+        {!terminalMode&&!desktopRibbon&&navigation}
 
         {!terminalMode&&<PwaUpdateControls/>}
 
@@ -164,8 +185,11 @@ export default function App() {
             arrayData={app.arrayData}
             activeServerId={app.activeServerId}
             serverBaseUrl={app.activeServer?.baseUrl??""}
-            canWriteControls={dataWrite}
-            onRequestArrayAction={(action) => app.setPendingAction({ target: "array", action })}
+            canWriteControls={dataWrite&&!app.arrayActionRunning&&!!app.activeServerId&&!!app.profileKey}
+            onRequestArrayAction={(action) => {
+              if(app.activeServerId&&app.profileKey&&dataWrite&&!app.arrayActionRunning)
+                app.setPendingAction({ target: "array", action,serverId:app.activeServerId,profileKey:app.profileKey });
+            }}
           />
         )}
 
@@ -278,22 +302,28 @@ export default function App() {
           onUpdateIntervalChange={app.setUpdateIntervalMs}
         />
 
-        {terminalMode && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified} />}
+        {terminalMode&&!desktopRibbon&&navigation}
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}
-          title="Confirm action"
+          title={pendingArray?(pendingArray.action==="start"?"Start array?":"Stop array?"):"Confirm action"}
+          confirmLabel={pendingArray?(pendingArray.action==="start"?"Confirm start array":"Confirm stop array"):undefined}
+          confirmDisabled={!!pendingArray&&(!arrayConfirmationValid||app.arrayActionRunning)}
+          cancelDefault={!!pendingArray}
           message={
             app.pendingAction
               ? app.pendingAction.target === "docker"
                 ? `Do you want to ${app.pendingAction.action} container ${app.pendingAction.id}?`
                 : app.pendingAction.target === "vm"
                   ? `Do you want to ${app.pendingAction.action} VM ${app.pendingAction.id}?`
-                  : `Do you want to ${app.pendingAction.action} the array?`
+                  : !arrayConfirmationValid?"Array status or server changed. Cancel and check the current state before trying again.":
+                    app.pendingAction.action==="start"?"Start the array on the selected server?":
+                    "Stop the array on the selected server? This can interrupt services using its disks."
               : ""
           }
           onCancel={() => app.setPendingAction(null)}
           onConfirm={() => {
+            if(pendingArray&&!arrayConfirmationValid){app.setPendingAction(null);return;}
             if(app.pendingAction?.target==="docker"&&(!dataWrite||app.docker?.inventoryStale)){app.setPendingAction(null);return;}
             void app.runAction();
           }}
