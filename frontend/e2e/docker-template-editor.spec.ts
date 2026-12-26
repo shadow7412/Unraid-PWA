@@ -43,7 +43,7 @@ async function setup(page:Page,action:"edit"|"adopt"|"compose",requests:Record<s
    throw new Error("Unexpected editor request");
  });
  await page.goto("/");
- await page.getByRole("button",{name:"Docker",exact:true}).click();
+ await page.getByRole("link",{name:"Docker",exact:true}).click();
  if(action==="compose")await page.getByRole("textbox",{name:"Search containers or folders"}).fill("Example Media");
  await page.getByRole("button",{name:"Open info for Example Media"}).click();
 }
