@@ -22,7 +22,7 @@ async function mock(page: import("@playwright/test").Page) {
     "/api/servers/status":config, "/api/servers":{activeServerId:"fixture",servers:[config]},
     "/api/settings/app":{themeMode:"dark",accentColor:"orange"}, "/api/overview":dashboardSnapshot(overview),
     "/api/docker":{serverId:"fixture",summary:{running:1,stopped:1},organizerSource:"legacy",organizer:[{type:"folder",id:"legacy:media",name:"Service group",children:[{type:"container",containerId:"alpha"}]},{type:"container",containerId:"beta"}],containers},
-    "/api/shares":{shares:[]}, "/api/array":{state:"STARTED",capacity:{used:"36 TB",free:"21 TB",total:"57 TB",usagePercent:63},parity:{status:"completed",errors:0,progress:100,running:false},devices:[{id:"parity",device:"sdb",role:"parity",diskType:"array",isParity:true,pool:"parity",filesystem:"unknown",temp:"37 °C",size:"8 TB",used:"0 B",free:"0 B",errors:0,usagePercent:0},{id:"disk1",device:"sda",usageKnown:true,role:"array",diskType:"array",isParity:false,pool:"array",filesystem:"xfs",temp:"39 °C",size:"8 TB",used:"5 TB",free:"3 TB",errors:0,usagePercent:63},{id:"cache",device:"nvme0n1",role:"pool",diskType:"pool",isParity:false,pool:"cache",filesystem:"btrfs",temp:"40 °C",size:"1 TB",used:"400 GB",free:"600 GB",errors:0,usagePercent:40}]},"/api/array/unassigned":{serverId:"fixture",source:"plugin",devices:[{path:"/dev/sdz",model:"Unassigned fixture",vendor:"Example",size:"2 TB",interfaceType:"USB",health:"PASSED"}]}, "/api/vms":{vms:[]},
+    "/api/array/bays":{serverId:"fixture",revision:null,layout:{columns:1,bays:[]}}, "/api/array/bays/access":{canEdit:true}, "/api/shares":{shares:[]}, "/api/array":{state:"STARTED",capacity:{used:"36 TB",free:"21 TB",total:"57 TB",usagePercent:63},parity:{status:"completed",errors:0,progress:100,running:false},devices:[{id:"parity",device:"sdb",role:"parity",diskType:"array",isParity:true,pool:"parity",filesystem:"unknown",temp:"37 °C",size:"8 TB",used:"0 B",free:"0 B",errors:0,usagePercent:0},{id:"disk1",device:"sda",usageKnown:true,role:"array",diskType:"array",isParity:false,pool:"array",filesystem:"xfs",temp:"39 °C",size:"8 TB",used:"5 TB",free:"3 TB",errors:0,usagePercent:63},{id:"cache",device:"nvme0n1",role:"pool",diskType:"pool",isParity:false,pool:"cache",filesystem:"btrfs",temp:"40 °C",size:"1 TB",used:"400 GB",free:"600 GB",errors:0,usagePercent:40}]},"/api/array/unassigned":{serverId:"fixture",source:"plugin",devices:[{path:"/dev/sdz",model:"Unassigned fixture",vendor:"Example",size:"2 TB",interfaceType:"USB",health:"PASSED"}]}, "/api/vms":{vms:[]},
   };
   await page.route("**/api/**", route => route.fulfill({json:responses[new URL(route.request().url()).pathname] ?? {}}));
   await page.goto("/");
@@ -163,8 +163,20 @@ test("native telemetry cards, collapsed cores and ordered lazy storage inventory
 
 test("storage tiles are compact and physical bays opt in to serial inventory",async ({page})=>{
   await page.setViewportSize({width:1440,height:950});
-  let calls=0, variant=0;
+  let calls=0, variant=0, owner=true;
+  let shared:{serverId:string;revision:string|null;layout:{columns:number;bays:Array<{id:string;label:string;serial:string}>}}={serverId:"fixture",revision:null,layout:{columns:1,bays:[]}};
   await mock(page);
+  await page.context().addCookies([{name:"unpwa_csrf",value:"fixture",url:page.url()}]);
+  await page.route("**/api/array/bays/access",route=>route.fulfill({json:{canEdit:owner}}));
+  await page.route("**/api/array/bays",route=>{
+    if(route.request().method()!=="PUT")return route.fulfill({json:shared});
+    expect(route.request().headers()["x-csrf-token"]).toEqual("fixture");
+    const input=route.request().postDataJSON();
+    if(!owner)return route.fulfill({status:403,json:{error:"Owner authorization required."}});
+    if(input.revision!==shared.revision)return route.fulfill({status:409,json:{error:"Another device changed the saved bay layout. Review it before saving again."}});
+    shared={serverId:"fixture",revision:crypto.randomUUID(),layout:input.layout};
+    return route.fulfill({json:shared});
+  });
   await page.route("**/api/array/physical",route=>{
     calls++;
     if(variant===2)return route.fulfill({status:502,json:{error:"unavailable"}});
@@ -218,5 +230,30 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
   await page.getByRole("button",{name:"Dash",exact:true}).click();
   await page.getByRole("button",{name:"Storage",exact:true}).click();
   await expect(bays.first()).toContainText("Fixture A");
-  await expect(bays.last()).toContainText("Fixture B"); // local mapping remained
+  await expect(bays.last()).toContainText("Fixture B"); // shared mapping remained
+  expect(shared.layout.bays.length).toBe(2);
+  await page.getByRole("button",{name:"Edit physical bays"}).click();
+  await page.getByLabel("Bay 1 label").fill("My unsaved edit");
+  shared={...shared,revision:crypto.randomUUID(),layout:{...shared.layout,bays:shared.layout.bays.map((b,i)=>i===0?{...b,label:"Other device edit"}:b)}};
+  await page.getByRole("button",{name:"Save layout"}).click();
+  await expect(page.getByRole("button",{name:"Discard draft and load saved layout"})).toBeVisible();
+  await expect(page.getByLabel("Bay 1 label")).toHaveValue("My unsaved edit");
+  await expect(bays.first()).toContainText("Other device edit");
+  await expect(page.getByRole("button",{name:"Save layout"})).toBeDisabled();
+  await page.getByRole("button",{name:"Discard draft and load saved layout"}).click();
+  await expect(page.getByLabel("Bay 1 label")).toHaveValue("Other device edit");
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  // New browser context with no previous client storage sees the same maps.
+  const other=await page.context().browser()!.newContext();
+  try{
+    const guest=await other.newPage();
+    await mock(guest);
+    await guest.route("**/api/array/bays/access",route=>route.fulfill({json:{canEdit:false}}));
+    await guest.route("**/api/array/bays",route=>route.fulfill({json:shared}));
+    await guest.route("**/api/array/physical",route=>route.fulfill({json:{serverId:"fixture",updatedAt:Date.now(),devices:[]}}));
+    await guest.getByRole("button",{name:"Storage",exact:true}).click();
+    await expect(guest.locator(".bay-map-scroll .physical-bay").first()).toContainText("Other device edit");
+    await expect(guest.getByRole("button",{name:"Edit physical bays"})).toBeDisabled();
+    await expect(guest.getByText("Owner access required to edit bays.")).toBeVisible();
+  }finally{await other.close();}
 });

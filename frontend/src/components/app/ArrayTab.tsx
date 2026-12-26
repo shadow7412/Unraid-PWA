@@ -48,7 +48,7 @@ export function ArrayTab({arrayData,canWriteControls,onRequestArrayAction,active
   const sorted=useMemo(()=>[...arrayData.devices].sort((a,b)=>deviceLabel(a).localeCompare(deviceLabel(b),undefined,{numeric:true,sensitivity:"base"})),[arrayData.devices]);
   const parityDisks=sorted.filter(d=>d.isParity), arrayDisks=sorted.filter(d=>!d.isParity&&d.diskType==="array"), poolDisks=sorted.filter(d=>!d.isParity&&d.diskType==="pool");
   return <div className="array-page-grid compact-storage">
-    {activeServerId&&<PhysicalBayMap key={JSON.stringify([activeServerId,serverBaseUrl])} serverId={activeServerId} serverBaseUrl={serverBaseUrl} arrayDevices={sorted}/>}
+    {activeServerId&&<PhysicalBayMap key={JSON.stringify([activeServerId,serverBaseUrl])} serverId={activeServerId} arrayDevices={sorted}/>}
     <details className="card storage-section" open>
       <summary><strong>Array</strong><BadgePill value={parityDisks.length+arrayDisks.length}/></summary>
       <div className="storage-overview-line">
