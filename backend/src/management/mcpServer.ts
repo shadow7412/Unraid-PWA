@@ -48,7 +48,7 @@ type Dependencies = {
   manager: DockerManagement;
   pinned?: PinnedImageClient;
   templates?: TemplateStore;
-  allowedWriteNames: ReadonlySet<string>;
+  writesEnabled: boolean;
   bearer: string;
   origins?: ReadonlySet<string>;
   audit?: (entry: {
@@ -76,8 +76,9 @@ export function createManagementApp(deps: Dependencies) {
     next();
   });
   app.use("/mcp", express.json({ limit: "256kb" }));
-  const allow = (name: string) => {
-    if (!deps.allowedWriteNames.has(name)) throw new Error("Container not enabled for management");
+  const allow = async (name: string) => {
+    if (!deps.writesEnabled) throw new Error("Management writes are disabled");
+    await deps.manager.exact(name);
   };
   const activeWrites = new Set<string>();
   async function audited<T>(name: string, action: string, fn: () => Promise<T>) {
@@ -126,13 +127,13 @@ export function createManagementApp(deps: Dependencies) {
       "preview_docker_action",
       {
         description:
-          "Read-only plan for an explicitly allowlisted container. Update means the current configured image/tag, not deployment of a different digest. Returns a revision to confirm.",
+          "Read-only plan for an exact existing container. Update means the current configured image/tag, not deployment of a different digest. Returns a revision to confirm.",
         inputSchema: { name: z.string(), action: actions },
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       },
       async ({ name, action }) => {
         try {
-          allow(name);
+          await allow(name);
           const plan = await deps.manager.preview(name, action);
           // The native update may reread the template, so pin its revision too.
           const templateRevision =
@@ -167,7 +168,7 @@ export function createManagementApp(deps: Dependencies) {
       },
       async ({ name, action, revision, templateRevision }) => {
         try {
-          allow(name);
+          await allow(name);
           return toolResult(
             await audited(name, action, async () => {
               if (action === "update") {
@@ -186,20 +187,22 @@ export function createManagementApp(deps: Dependencies) {
     if (deps.pinned) {
       const pinned = deps.pinned;
       const image = z.string().regex(/^[a-z0-9][a-z0-9.:/_-]*@sha256:[0-9a-f]{64}$/);
+      const tag = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/);
+      const candidate = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.:/@-]*$/);
       server.registerTool("preview_pinned_image_deployment", {
-        description: "Read-only preview of an exact immutable image deployment through an operator-configured host adapter. Returns a revision; unrelated configuration is preserved.",
-        inputSchema: {name: z.string(), image},
-        annotations: {readOnlyHint:true, idempotentHint:true, openWorldHint:false},
+        description: "Preview an exact existing container and a tag (or immutable image) in its current repository. Returns the resolved immutable image and revision; no image is pulled during preview.",
+        inputSchema: {name: z.string(), image: candidate},
+        annotations: {readOnlyHint:true, idempotentHint:true, openWorldHint:true},
       }, async ({name,image}) => {
-        try { allow(name); return toolResult(await pinned({action:"preview",name,image})); }
+        try { await allow(name); return toolResult(await pinned({action:"preview",name,image})); }
         catch (e) { return failure(e); }
       });
       server.registerTool("deploy_pinned_image", {
-        description: "Execute the explicitly approved, unchanged pinned-image preview using the configured host adapter, with health check and rollback. The adapter independently validates target and digest.",
-        inputSchema: {name: z.string(), image, revision},
-        annotations: {readOnlyHint:false, destructiveHint:true, idempotentHint:false, openWorldHint:false},
-      }, async ({name,image,revision}) => {
-        try { allow(name); return toolResult(await audited(name,"pinned-image-deploy",()=>pinned({action:"apply",name,image,revision}))); }
+        description: "Deploy only the immutable image, revision, and optional tag returned by the approved preview; never resolve a mutable tag during apply. Preserves runtime configuration with verification and rollback.",
+        inputSchema: {name: z.string(), image, revision, tag: tag.optional()},
+        annotations: {readOnlyHint:false, destructiveHint:true, idempotentHint:false, openWorldHint:true},
+      }, async ({name,image,revision,tag}) => {
+        try { await allow(name); return toolResult(await audited(name,"pinned-image-deploy",()=>pinned({action:"apply",name,image,revision,tag}))); }
         catch (e) { return failure(e); }
       });
     }
@@ -215,7 +218,7 @@ export function createManagementApp(deps: Dependencies) {
         },
         async ({ name, changes }) => {
           try {
-            allow(name);
+            await allow(name);
             return toolResult(await templates.preview(name, changes));
           } catch (e) {
             return failure(e);
@@ -242,7 +245,7 @@ export function createManagementApp(deps: Dependencies) {
         },
         async ({ name, changes, originalRevision, stagedRevision }) => {
           try {
-            allow(name);
+            await allow(name);
             return toolResult(
               await audited(name, "template-config-patch", () =>
                 templates.apply(name, changes, originalRevision, stagedRevision),
