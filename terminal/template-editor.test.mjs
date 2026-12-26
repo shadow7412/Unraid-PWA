@@ -119,3 +119,27 @@ test("folder membership projects only named folders, explicit precedence, guarde
   assert.equal(calls.filter(c=>c.action==="folder-save").length,1);
   assert.throws(()=>requestSchema({id,action:"folder-save",revision:rev,folderId:"first",path:"/etc/passwd"}));
 });
+
+test("image-only update uses existing verified model, exact revision, owner authorization and no arbitrary image or XML",async()=>{
+ const privateLoad=load();privateLoad.updateAvailable=true;
+ const calls=[];
+ const host=async(_p,_c,req)=>{calls.push(req);return {ok:true,result:req.action==="load"?privateLoad:{status:"updated",containerId:"c".repeat(64)}}};
+ const data=await handleTemplateEditor({id,action:"load"},{},()=>{},host);
+ assert.equal(data.result.canUpdate,true);
+ assert.ok(!JSON.stringify(data).includes("very-private-fixture"));
+ const input={id,action:"update",revision:rev,templateRevision:privateLoad.templateRevision};
+ assert.throws(()=>requestSchema({...input,changes:[]}),/Invalid editor request/);
+ assert.throws(()=>requestSchema({...input,image:"evil:latest"}),/Invalid editor request/);
+ await assert.rejects(()=>handleTemplateEditor({...input,revision:"d".repeat(64)},{},()=>{},host),/changed/);
+ await assert.rejects(()=>handleTemplateEditor(input,{},()=>{},host,()=>false),/authorization changed/);
+ privateLoad.updateAvailable=false;
+ assert.equal((await handleTemplateEditor(input,{},()=>{},host)).ok,false);
+ privateLoad.updateAvailable=true;
+ privateLoad.old.Config.Labels["com.docker.compose.project"]="stack";
+ assert.equal((await handleTemplateEditor(input,{},()=>{},host)).ok,false);
+ delete privateLoad.old.Config.Labels["com.docker.compose.project"];
+ assert.equal(calls.filter(c=>c.action==="update").length,0);
+ const result=await handleTemplateEditor(input,{},()=>{},host);
+ assert.equal(result.result.status,"updated");
+ assert.deepEqual(calls.filter(c=>c.action==="update"),[input]);
+});

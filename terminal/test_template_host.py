@@ -104,6 +104,78 @@ class TemplateHostTests(unittest.TestCase):
         self.assertEqual(mod.directory_suggestions(self.engine,OLD,str(storage)+"/",self.root),[str(storage/"alpha")])
         with self.assertRaisesRegex(mod.Reject,"outside"):mod.directory_suggestions(self.engine,OLD,str(storage/"bad")+"/",self.root)
         with self.assertRaisesRegex(mod.Reject,"Invalid"):mod.directory_suggestions(self.engine,OLD,str(storage)+"/../",self.root)
+    def setup_image_update(self,running=True):
+        self.engine=FakeEngine(running)
+        old_digest="sha256:"+"d"*64;new_digest="sha256:"+"e"*64
+        self.status_path=self.root/"update-status.json"
+        self.status_path.write_text(json.dumps({"library/example:v1":{"local":old_digest,"remote":new_digest,"status":"false"}}))
+        status_patch=patch.object(mod,"UPDATE_STATUS_FILE",self.status_path)
+        status_patch.start();self.addCleanup(status_patch.stop)
+        self.engine.new_pulled=False
+        self.engine.no_new_image=False
+        self.engine.wrong_digest=False
+        def image(ref):
+            new=ref=="example:v1" and self.engine.new_pulled and not self.engine.no_new_image or ref=="sha256:new"
+            return {"Id":"sha256:new" if new else "sha256:old","Config":{},
+                    "RepoDigests":["example@"+("sha256:"+"f"*64 if self.engine.wrong_digest else new_digest) if new else "example@"+old_digest]}
+        def pull(ref):
+            self.engine.events.append(("pull",ref));self.engine.new_pulled=True
+        self.engine.image=image;self.engine.pull=pull
+        return {"action":"update","id":OLD,"revision":mod.revision(self.engine.inspect(OLD)),"templateRevision":mod.digest(XML)}
+    def test_image_only_update_is_same_transaction_preserving_running_and_stopped_runtime_and_template(self):
+        for running in (True,False):
+            with self.subTest(running=running):
+                req=self.setup_image_update(running)
+                original=self.engine.inspect(OLD);stamp=self.path.stat().st_mtime_ns
+                self.assertTrue(mod.load(self.engine,OLD,self.root)["updateAvailable"])
+                result=mod.save(self.engine,req,self.root,self.root)
+                self.assertEqual(result,{"containerId":NEW,"status":"updated"})
+                new=self.engine.inspect(NEW)
+                self.assertEqual(new["Image"],"sha256:new")
+                for key in ("Config","HostConfig","Mounts"):self.assertEqual(new[key],original[key])
+                self.assertEqual(mod.network_payload(new),mod.network_payload(original))
+                self.assertEqual(new["NetworkSettings"]["Ports"],original["NetworkSettings"]["Ports"])
+                self.assertEqual(new["State"]["Running"],running)
+                self.assertNotIn(OLD,self.engine.items)
+                self.assertEqual(self.path.read_bytes(),XML);self.assertEqual(self.path.stat().st_mtime_ns,stamp)
+                self.assertEqual(self.engine.events[0],("pull","example:v1"))
+                self.assertEqual(any(e[0]=="stop" for e in self.engine.events),running)
+                self.assertEqual(any(e[0]=="start" for e in self.engine.events),running)
+                self.assertEqual(self.engine.image("sha256:old")["Id"],"sha256:old")
+                self.assertFalse(mod.load(self.engine,NEW,self.root)["updateAvailable"])
+    def test_update_preflight_requires_real_known_digest_and_actual_image_identity(self):
+        req=self.setup_image_update()
+        self.status_path.write_text(json.dumps({"library/example:v1":{"status":"undef"}}))
+        self.assertFalse(mod.load(self.engine,OLD,self.root)["updateAvailable"])
+        with self.assertRaisesRegex(mod.Reject,"availability changed"):mod.save(self.engine,req,self.root,self.root)
+        self.assertEqual(self.engine.events,[])
+        req=self.setup_image_update()
+        self.engine.no_new_image=True
+        with self.assertRaisesRegex(mod.Reject,"different image"):mod.save(self.engine,req,self.root,self.root)
+        self.assertEqual(self.engine.events,[("pull","example:v1")])
+        req=self.setup_image_update();self.engine.wrong_digest=True
+        with self.assertRaisesRegex(mod.Reject,"Remote image changed"):mod.save(self.engine,req,self.root,self.root)
+        self.assertEqual(self.engine.events,[("pull","example:v1")])
+    def test_update_stale_template_compose_and_unmanaged_never_pull(self):
+        req=self.setup_image_update()
+        self.path.write_bytes(XML+b" ")
+        with self.assertRaisesRegex(mod.Reject,"changed"):mod.save(self.engine,req,self.root,self.root)
+        self.path.write_bytes(XML)
+        self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]="stack"
+        with self.assertRaisesRegex(mod.Reject,"Compose"):mod.save(self.engine,req,self.root,self.root)
+        del self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]
+        del self.engine.items[OLD]["Config"]["Labels"][mod.MANAGER];self.path.unlink()
+        req={"action":"update","id":OLD,"revision":mod.revision(self.engine.inspect(OLD)),"templateRevision":None}
+        with self.assertRaisesRegex(mod.Reject,"DockerMan template"):mod.save(self.engine,req,self.root,self.root)
+        self.assertEqual(self.engine.events,[])
+    def test_update_failed_replacement_rolls_back_and_keeps_old_image_template(self):
+        req=self.setup_image_update();original=self.engine.inspect(OLD)
+        self.engine.fail_start=True
+        with self.assertRaises(RuntimeError):mod.save(self.engine,req,self.root,self.root)
+        self.assertEqual(self.engine.inspect(OLD),original)
+        self.assertNotIn(NEW,self.engine.items);self.assertEqual(self.path.read_bytes(),XML)
+        self.assertEqual(self.engine.image("sha256:old")["Id"],"sha256:old")
+
     def test_folder_moves_only_membership_preserves_unknown_settings_and_runtime(self):
         folder=self.root/"docker.json"
         fixture={"media":{"name":"Media","containers":["other","example","/example"],"regex":"^media-","settings":{"unknown":True}},

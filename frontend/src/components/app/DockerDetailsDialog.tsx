@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import { LayoutGrid, LoaderCircle, Network, Pencil, X } from "lucide-react";
+import { ArrowDownToLine, LayoutGrid, LoaderCircle, Network, Pencil, X } from "lucide-react";
 import { dockerIconProxyUrl, resolveDockerWebUiUrl } from "../../lib/ui";
 import type { DockerAction, DockerData, ServerRecord } from "../../types";
 import { DockerLogo } from "../DockerLogo";
@@ -21,7 +21,8 @@ type DockerDetailsDialogProps = {
   activeServerBaseUrl: string | undefined;
   canWriteControls: boolean;
   actionBusy:boolean;
-  pendingAction:DockerAction|"delete"|null;
+  pendingAction:DockerAction|"delete"|"update"|null;
+  onRequestUpdate:(template:TemplateData)=>Promise<boolean>;
   canDelete:boolean;
   onRequestDelete:()=>void;
   nativeServer: ServerRecord | null;
@@ -38,7 +39,7 @@ type DockerDetailsDialogProps = {
 export function DockerDetailsDialog({
   container,
   activeServerBaseUrl,
-  canWriteControls,actionBusy,pendingAction,canDelete,onRequestDelete,
+  canWriteControls,actionBusy,pendingAction,canDelete,onRequestDelete,onRequestUpdate,
   nativeServer,
   nativeConsoleEnabled,nativeEditorEnabled,
   consoleVisible,
@@ -49,6 +50,7 @@ export function DockerDetailsDialog({
   const [template,setTemplate]=useState<TemplateData|null>(null);
   const [editorOpen,setEditorOpen]=useState(false);
   const [templateReason,setTemplateReason]=useState<string|null>(null);
+  const [templateRefresh,setTemplateRefresh]=useState(0);
   const id=containerDigest(container.id),server=nativeServer?.id;
   const editorEnabled=!!id&&!!server&&nativeEditorEnabled&&canWriteControls;
   const editorIdentity=server+":"+id;
@@ -65,15 +67,22 @@ export function DockerDetailsDialog({
       else if(result.error!=="Editor unavailable")setTemplateReason(result.error);
     });
     return()=>abort.abort();
-  },[server,id,nativeEditorEnabled]);
+  },[server,id,nativeEditorEnabled,templateRefresh]);
   const resolvedWebUi = resolveDockerWebUiUrl(container.endpoint, activeServerBaseUrl);
   const state=(container.stateLabel??"").trim().toLowerCase();
   const running=container.status==="running"&&state==="running";
   const stopped=container.status==="stopped"&&(state==="exited"||state==="stopped");
   const actions:DockerAction[]=running?["stop","restart"]:stopped?["start"]:[];
-  if(pendingAction&&pendingAction!=="delete"&&!actions.includes(pendingAction))actions.push(pendingAction);
+  if(pendingAction&&pendingAction!=="delete"&&pendingAction!=="update"&&!actions.includes(pendingAction))actions.push(pendingAction);
   const imageDisplay=container.image.replace(/sha256:([\da-f]{12})[\da-f]{52}/gi,"sha256:$1…");
   const updateLabel=dockerUpdateLabel(container.updateStatus);
+  const canUpdate=editorEnabled&&!container.composeProject&&container.updateStatus==="UPDATE_AVAILABLE"&&template?.action==="edit"&&
+    template.canUpdate===true&&!!template.templateRevision&&template.view.name===container.name&&template.view.repository===container.image;
+  async function update(){
+    if(!canUpdate||actionBusy||!template)return;
+    const ok=await onRequestUpdate(template);
+    if(!ok){setTemplate(null);setTemplateRefresh(n=>n+1);}
+  }
 
   if(editorOpen&&template&&server&&id)return <DockerTemplateEditor data={template} server={server} id={id} enabled={editorEnabled&&!actionBusy} onClose={()=>setEditorOpen(false)} onSaved={onTemplateSaved}/>;
   return (
@@ -150,6 +159,12 @@ export function DockerDetailsDialog({
         </div>
 
         {updateLabel&&<IconRow label="Image update" value={updateLabel}/>}
+        {(canUpdate||pendingAction==="update")&&<div className="docker-image-update-action">
+          <button type="button" disabled={!canUpdate||actionBusy} aria-busy={pendingAction==="update"} onClick={()=>void update()}>
+            {pendingAction==="update"?<LoaderCircle size={16} className="docker-action-spinner" aria-hidden="true"/>:<ArrowDownToLine size={15} aria-hidden="true"/>}Update
+          </button>
+          <small>Pulls the configured image and recreates the container with its current settings.</small>
+        </div>}
         {actions.length>0?<div className="actions">
           {actions.map(action=><button key={action} disabled={!canWriteControls||actionBusy} aria-busy={pendingAction===action}
             onClick={()=>onRequestAction(action)}>{pendingAction===action&&<LoaderCircle size={16} className="docker-action-spinner" aria-hidden="true"/>}

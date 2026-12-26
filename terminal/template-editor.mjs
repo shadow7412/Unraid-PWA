@@ -8,10 +8,11 @@ const MAX_BYTES=1024*1024;
 const imageReference=/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
 export function requestSchema(input){
   if(!input||typeof input!=="object"||Array.isArray(input)||!ID.test(input.id??""))throw Error("Invalid container identity");
-  const allowedKeys=input.action==="folder-load"?["id","action"]:input.action==="folder-save"?["id","action","revision","folderId"]:input.action==="load"?["id","action"]:input.action==="directories"?["id","action","value"]:input.action==="save"?["id","action","revision","templateRevision","changes"]:[];
+  const allowedKeys=input.action==="folder-load"?["id","action"]:input.action==="folder-save"?["id","action","revision","folderId"]:input.action==="load"?["id","action"]:input.action==="directories"?["id","action","value"]:input.action==="save"?["id","action","revision","templateRevision","changes"]:input.action==="update"?["id","action","revision","templateRevision"]:[];
   if(!allowedKeys.length||Object.keys(input).some(k=>!allowedKeys.includes(k)))throw Error("Invalid editor request");
   if(input.action==="folder-save"&&(!ID.test(input.revision??"")||!(input.folderId===null||typeof input.folderId==="string")))throw Error("Invalid folder membership revision");
   if(input.action==="directories"&&(typeof input.value!=="string"||!input.value.startsWith("/")||input.value.split("/").includes("..")||input.value.includes("\0")))throw Error("Invalid host path");
+  if(input.action==="update"&&(!ID.test(input.revision??"")||!ID.test(input.templateRevision??"")))throw Error("Invalid update revision");
   if(input.action==="save"){
     if(!ID.test(input.revision??"")||!(input.templateRevision===null||ID.test(input.templateRevision??""))||!Array.isArray(input.changes))throw Error("Invalid editor revision");
     for(const c of input.changes){
@@ -61,7 +62,7 @@ export async function runHostEditor(profile,newClient,request){
       channel=stream;clearTimeout(timer);
       // Reads have a bounded timeout. A Save may legitimately pull a large
       // explicitly selected image; the host lock serializes it until completion.
-      if(request.action!=="save")timer=setTimeout(()=>finish(null,Error("Editor read timed out")),15000);
+      if(!["save","update"].includes(request.action))timer=setTimeout(()=>finish(null,Error("Editor read timed out")),15000);
       stream.on("data",chunk=>{
         size+=chunk.length;
         if(size>MAX_BYTES){finish(null,Error("Editor response too large"));return;}
@@ -191,9 +192,14 @@ export async function handleTemplateEditor(input,profile,newClient,invoke=runHos
     // unknown host data to the browser.
     const {action,view,warnings,revision,templateRevision}=current;
     const targetSuggestions=Object.keys(loaded.result.image?.Volumes??{}).filter(p=>p.startsWith("/")&&!/[\x00-\x1f:]/.test(p));
-    return {ok:true,result:{action,view,warnings,revision,templateRevision,targetSuggestions}};
+    return {ok:true,result:{action,view,warnings,revision,templateRevision,targetSuggestions,canUpdate:action==="edit"&&loaded.result.updateAvailable===true}};
   }
   if(current.revision!==input.revision||current.templateRevision!==input.templateRevision)throw Error("Container or template changed; reopen editor");
+  if(input.action==="update"){
+    if(current.action!=="edit"||loaded.result.updateAvailable!==true)return {ok:false,error:"Update availability changed; refresh Docker"};
+    if(!await stillAuthorized())throw Error("Editor authorization changed");
+    return call({action:"update",id:input.id,revision:current.revision,templateRevision:current.templateRevision});
+  }
   if(current.warnings.length)throw Error("Resolve unsupported existing configuration in native Unraid before adoption");
   const currentRows=current.view.rows;
   for(const change of input.changes){

@@ -1,6 +1,6 @@
 import {getCsrfFromCookie} from "../api";
 export type TemplateRow={type:"Port"|"Path"|"Variable"|"Label"|"Device";target:string;name:string;mode:string;value:string|null;masked:boolean;advanced:boolean;required:boolean;editable:boolean};
-export type TemplateData={action:"edit"|"adopt";view:{revision:string;name:string;repository:string;network:string;rows:TemplateRow[];preservedExtraParameters:boolean};revision:string;templateRevision:string|null;warnings:string[];targetSuggestions?:string[]};
+export type TemplateData={action:"edit"|"adopt";view:{revision:string;name:string;repository:string;network:string;rows:TemplateRow[];preservedExtraParameters:boolean};revision:string;templateRevision:string|null;warnings:string[];canUpdate?:boolean;targetSuggestions?:string[]};
 export type TemplateChange={kind:"repository";value:string}|{kind:"set";type:string;target:string;value:string;mode?:string}|{kind:"remove";type:string;target:string;mode?:string}|{kind:"add";type:"Port"|"Path";target:string;value:string;name:string;mode:string};
 export type EditorResult<T>={ok:true;result:T}|{ok:false;error:string;conflicts?:Record<string,string[]>;status?:number};
 export async function templateRequest<T>(server:string,id:string,input:Record<string,unknown>,signal?:AbortSignal):Promise<EditorResult<T>>{
