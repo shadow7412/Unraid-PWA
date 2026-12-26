@@ -21,6 +21,8 @@ class FakeEngine:
     def image(self,ref):return {"Id":"sha256:old" if ref in ("example:v1","sha256:old") else "sha256:new","Config":{}}
     def pull(self,ref):self.events.append(("pull",ref))
     def running(self):return [copy.deepcopy(v) for v in self.items.values() if v["State"]["Running"]]
+    def folder_labels(self):
+        return [(id,old["Config"].get("Labels",{}).get("folder.view",""),old["Config"].get("Labels",{}).get("com.docker.compose.project","")) for id,old in self.items.items()]
     def stop(self,id):self.events.append(("stop",id));self.items[id]["State"]={"Status":"exited","Running":False}
     def rename(self,id,name):self.events.append(("rename",id));self.items[id]["Name"]="/"+name
     def start(self,id):
@@ -204,5 +206,44 @@ class TemplateHostTests(unittest.TestCase):
         del self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]
         folder.unlink();folder.symlink_to(self.path)
         with self.assertRaisesRegex(mod.Reject,"regular"):mod.folder_data(self.engine,OLD,folder)
+
+    def test_create_new_folder_atomically_moves_exact_container_and_uses_native_shape(self):
+        folder=self.root/"docker.json"
+        original={"old":{"name":"Old","containers":["first","example","last"],"settings":{"preserve":True},"actions":[{"type":0,"conatiners":["first"]}]},"unknown":42}
+        folder.write_text(json.dumps(original));runtime=self.engine.inspect(OLD)
+        current=mod.folder_data(self.engine,OLD,folder)[2]
+        result=mod.folder_save(self.engine,{"action":"folder-create","id":OLD,"revision":current["revision"],"name":" New & Folder "},folder,self.root)
+        actual=json.loads(folder.read_bytes());self.assertEqual(list(actual)[:2],list(original))
+        self.assertEqual(len(actual),3);new_id=list(actual)[-1]
+        self.assertEqual(actual["old"],{**original["old"],"containers":["first","last"]})
+        self.assertEqual(actual["unknown"],42)
+        self.assertEqual(actual[new_id],mod.new_folder("New & Folder","example"))
+        self.assertEqual(result["folders"][new_id]["containers"],["example"])
+        self.assertEqual(actual[new_id]["settings"]["preview"],1)
+        self.assertEqual(actual[new_id]["settings"]["preview_console"],True)
+        self.assertEqual(actual[new_id]["actions"],[]);self.assertEqual(actual[new_id]["regex"],"")
+        self.assertEqual(self.engine.inspect(OLD),runtime);self.assertEqual(self.engine.events,[]);self.assertEqual(self.path.read_bytes(),XML)
+        before=folder.read_bytes()
+        with self.assertRaisesRegex(mod.Reject,"changed"):
+            mod.folder_save(self.engine,{"action":"folder-create","id":OLD,"revision":current["revision"],"name":"Second"},folder,self.root)
+        self.assertEqual(folder.read_bytes(),before)
+
+    def test_create_first_folder_and_reject_duplicate_blank_markup_compose_and_automatic_label(self):
+        folder=self.root/"docker.json";folder.write_bytes(b'{}')
+        def create(name):
+            current=mod.folder_data(self.engine,OLD,folder)[2]
+            return mod.folder_save(self.engine,{"action":"folder-create","id":OLD,"revision":current["revision"],"name":name},folder,self.root)
+        for bad in ("","   ","<img src=x onerror=alert(1)>","a\x00b","a\nb"):
+            with self.assertRaises(mod.Reject):create(bad)
+        self.assertEqual(folder.read_bytes(),b'{}')
+        other=sample(OTHER,"other");other["Config"]["Labels"].update({"folder.view":"Auto","com.docker.compose.project":"Stack"})
+        self.engine.items[OTHER]=other
+        for bad in ("auto","STACK"):
+            with self.assertRaises(mod.Reject):create(bad)
+        self.assertEqual(folder.read_bytes(),b'{}')
+        result=create("First")
+        before=folder.read_bytes();self.assertEqual(len(result["folders"]),1)
+        with self.assertRaisesRegex(mod.Reject,"already exists"):create(" FIRST ")
+        self.assertEqual(folder.read_bytes(),before);self.assertEqual(self.engine.events,[])
 
 if __name__=="__main__":unittest.main()

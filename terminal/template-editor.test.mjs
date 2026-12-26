@@ -120,6 +120,23 @@ test("folder membership projects only named folders, explicit precedence, guarde
   assert.throws(()=>requestSchema({id,action:"folder-save",revision:rev,folderId:"first",path:"/etc/passwd"}));
 });
 
+test("folder create uses the same immutable revision and owner recheck, returns only actual created folder metadata",async()=>{
+ const current={revision:rev,name:"example",label:null,folders:{}};
+ const created={revision:"c".repeat(64),name:"example",label:null,folders:{newid:{name:"New & Folder",containers:["example"],regex:"",icon:""}}};
+ const calls=[];const host=async(_p,_c,req)=>{calls.push(req);return {ok:true,result:req.action==="folder-load"?current:created}};
+ const req={id,action:"folder-create",revision:rev,name:"New & Folder"};
+ assert.equal((await handleTemplateEditor({...req,revision:"d".repeat(64)},{},()=>{},host)).ok,false);
+ await assert.rejects(()=>handleTemplateEditor(req,{},()=>{},host,()=>false),/authorization changed/);
+ assert.deepEqual(calls.map(x=>x.action),["folder-load","folder-load"]);
+ const result=await handleTemplateEditor(req,{},()=>{},host);
+ assert.equal(result.ok,true);assert.equal(result.result.folderId,"newid");
+ assert.deepEqual(result.result.folders,[{id:"newid",name:"New & Folder"}]);
+ assert.deepEqual(result.result.folderMetadata,created.folders);
+ assert.deepEqual(calls.at(-1),req);
+ for(const bad of [""," ","<script>","a\u0000b"])assert.throws(()=>requestSchema({...req,name:bad}));
+ assert.throws(()=>requestSchema({...req,path:"/etc/passwd"}));
+});
+
 test("image-only update uses existing verified model, exact revision, owner authorization and no arbitrary image or XML",async()=>{
  const privateLoad=load();privateLoad.updateAvailable=true;
  const calls=[];

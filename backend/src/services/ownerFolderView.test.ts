@@ -67,3 +67,17 @@ it("verified folder save updates only authorized exact-profile websocket entries
   const denied=await ownerFolderMembership(p,"session=a",input,env,async()=>new Response(null,{status:302,headers:{location:"https://evil.test"}}));
   assert.equal(denied.status,403);assert.deepEqual(cachedOwnerFolderView(p,a).value,updated);
 });
+
+it("confirmed new folder distributes actual metadata to authorized profile without another native read",async()=>{
+ const {ownerFolderMembership,cachedOwnerFolderView}=await import("./ownerFolderView.js");
+ const p={...profile,id:"create-test"},cookie="session=create-owner";
+ const key=readOwnerFolderView(p,cookie,env,async()=>new Response(JSON.stringify({serverId:p.id,folders:{}}),{status:200})).key;
+ await new Promise(r=>setTimeout(r,10));
+ const created={newid:{name:"New folder",containers:["alpha"],regex:"",icon:""}};
+ const result=await ownerFolderMembership(p,cookie,{action:"folder-create",id:"a".repeat(64),revision:"b".repeat(64),name:"New folder"},env,async(_url,opts)=>{
+   assert.equal(JSON.parse(String(opts?.body)).action,"folder-create");
+   return new Response(JSON.stringify({ok:true,result:{revision:"c".repeat(64),folderId:"newid",folders:[{id:"newid",name:"New folder"}],noFolderAllowed:true,folderMetadata:created}}));
+ });
+ assert.equal(result.status,200);assert.deepEqual(cachedOwnerFolderView(p,key).value,created);
+ assert.ok(!JSON.stringify(result.body).includes("folderMetadata"));
+});

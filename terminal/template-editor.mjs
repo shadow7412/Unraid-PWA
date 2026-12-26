@@ -8,8 +8,9 @@ const MAX_BYTES=1024*1024;
 const imageReference=/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
 export function requestSchema(input){
   if(!input||typeof input!=="object"||Array.isArray(input)||!ID.test(input.id??""))throw Error("Invalid container identity");
-  const allowedKeys=input.action==="folder-load"?["id","action"]:input.action==="folder-save"?["id","action","revision","folderId"]:input.action==="load"?["id","action"]:input.action==="directories"?["id","action","value"]:input.action==="save"?["id","action","revision","templateRevision","changes"]:input.action==="update"?["id","action","revision","templateRevision"]:[];
+  const allowedKeys=input.action==="folder-create"?["id","action","revision","name"]:input.action==="folder-load"?["id","action"]:input.action==="folder-save"?["id","action","revision","folderId"]:input.action==="load"?["id","action"]:input.action==="directories"?["id","action","value"]:input.action==="save"?["id","action","revision","templateRevision","changes"]:input.action==="update"?["id","action","revision","templateRevision"]:[];
   if(!allowedKeys.length||Object.keys(input).some(k=>!allowedKeys.includes(k)))throw Error("Invalid editor request");
+  if(input.action==="folder-create"&&(!ID.test(input.revision??"")||typeof input.name!=="string"||!input.name.trim()||/[<>\x00-\x1f\x7f-\x9f]/.test(input.name.trim())))throw Error("Invalid folder name or revision");
   if(input.action==="folder-save"&&(!ID.test(input.revision??"")||!(input.folderId===null||typeof input.folderId==="string")))throw Error("Invalid folder membership revision");
   if(input.action==="directories"&&(typeof input.value!=="string"||!input.value.startsWith("/")||input.value.split("/").includes("..")||input.value.includes("\0")))throw Error("Invalid host path");
   if(input.action==="update"&&(!ID.test(input.revision??"")||!ID.test(input.templateRevision??"")))throw Error("Invalid update revision");
@@ -170,14 +171,16 @@ export async function handleTemplateEditor(input,profile,newClient,invoke=runHos
   requestSchema(input);
   const call=payload=>invoke(profile,newClient,payload);
   if(input.action==="directories")return call(input);
-  if(input.action==="folder-load"||input.action==="folder-save"){
+  if(["folder-load","folder-save","folder-create"].includes(input.action)){
     const loaded=await call({action:"folder-load",id:input.id});
     if(!loaded?.ok)return loaded;
     const current=folderModel(loaded.result);
     if(input.action==="folder-load")return {ok:true,result:current};
     if(current.revision!==input.revision)return {ok:false,error:"Folder membership changed; reload"};
-    if(input.folderId===null&&!current.noFolderAllowed)return {ok:false,error:current.reason};
-    if(input.folderId!==null&&!current.folders.some(f=>f.id===input.folderId))throw Error("Folder no longer exists");
+    if(input.action==="folder-save"){
+      if(input.folderId===null&&!current.noFolderAllowed)return {ok:false,error:current.reason};
+      if(input.folderId!==null&&!current.folders.some(f=>f.id===input.folderId))return {ok:false,error:"Folder no longer exists"};
+    }
     if(!await stillAuthorized())throw Error("Folder authorization changed");
     const saved=await call(input);
     if(!saved?.ok)return saved;
