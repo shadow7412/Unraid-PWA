@@ -7,6 +7,7 @@ import copy, errno, fcntl, hashlib, http.client, ipaddress, json, os, pathlib, r
 from urllib.parse import quote
 
 ROOT=pathlib.Path("/boot/config/plugins/dockerMan/templates-user")
+FOLDER_FILE=pathlib.Path("/boot/config/plugins/folder.view/docker.json")
 ID=re.compile(r"^[a-f0-9]{64}$")
 NAME=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 MANAGER="net.unraid.docker.managed"
@@ -355,9 +356,67 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
             if stopped:engine.start(id)
             raise
 
+def folder_data(engine,id,path):
+    check(isinstance(id,str) and ID.fullmatch(id),"Invalid immutable container ID")
+    old=engine.inspect(id)
+    check(old["Id"]==id,"Container changed")
+    name=old["Name"].lstrip("/")
+    labels=old["Config"].get("Labels") or {}
+    check(not any(k.startswith("com.docker.compose.") for k in labels),"Managed by Docker Compose")
+    check(NAME.fullmatch(name),"Unsupported container name")
+    # The fixed plugin file must be a real, existing file, not a symlink.
+    data=template_bytes(path)
+    check(data is not None,"FolderView unavailable")
+    try: raw=json.loads(data)
+    except (ValueError,UnicodeError):raise Reject("FolderView metadata is invalid")
+    check(isinstance(raw,dict),"FolderView metadata is invalid")
+    # Reject malformed group members instead of partially rewriting a plugin
+    # configuration whose structure we cannot safely interpret.
+    groups={}
+    for key,entry in raw.items():
+        if not isinstance(entry,dict) or not isinstance(entry.get("name"),str) or not entry["name"].strip() or not isinstance(entry.get("containers"),list):
+            continue
+        check(all(isinstance(x,str) for x in entry["containers"]),"FolderView membership is invalid")
+        groups[key]={"name":entry["name"],"containers":entry["containers"],
+                     "regex":entry.get("regex") if isinstance(entry.get("regex"),str) else "",
+                     "icon":entry.get("icon") if isinstance(entry.get("icon"),str) else ""}
+    # Bind revision to immutable identity and name/automatic label, as well as
+    # the exact complete existing file (including unknown plugin settings).
+    token=digest(canonical([id,name,labels.get("folder.view"),digest(data)]))
+    return data,raw,{"revision":token,"name":name,"label":labels.get("folder.view"),"folders":groups}
+
+def folder_save(engine,request,path,lock_root=pathlib.Path("/tmp")):
+    with (lock_root/"unraid-pwa-folder-view.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        data,raw,current=folder_data(engine,request["id"],path)
+        check(current["revision"]==request.get("revision"),"Folder membership changed; reopen or reload")
+        target=request.get("folderId")
+        check(target is None or target in current["folders"],"Folder no longer exists")
+        name=current["name"]
+        for key in current["folders"]:
+            members=raw[key]["containers"]
+            if key==target:
+                # Keep the existing position if already explicitly assigned;
+                # otherwise append. Remove duplicate instances of this name only.
+                found=False;updated=[]
+                for member in members:
+                    if member not in (name,"/"+name):updated.append(member)
+                    elif not found:updated.append(member);found=True
+                if not found:updated.append(name)
+            else:updated=[member for member in members if member not in (name,"/"+name)]
+            raw[key]["containers"]=updated
+        updated=json.dumps(raw,ensure_ascii=False,separators=(",",":")).encode()
+        # Recheck target identity and raw CAS immediately before replacing.
+        check(folder_data(engine,request["id"],path)[2]["revision"]==current["revision"],"Folder membership changed; reload")
+        if json.loads(data)!=raw:atomic_write(path,updated,data)
+        # Return only re-read actual committed metadata.
+        return folder_data(engine,request["id"],path)[2]
+
 def handle(request,engine=None,root=ROOT):
     engine=engine or Engine()
     action=request.get("action")
+    if action=="folder-load":return folder_data(engine,request["id"],FOLDER_FILE)[2]
+    if action=="folder-save":return folder_save(engine,request,FOLDER_FILE)
     if action=="load":return load(engine,request["id"],root)
     if action=="directories":return directory_suggestions(engine,request["id"],request["value"],root)
     if action=="save":return save(engine,request,root)

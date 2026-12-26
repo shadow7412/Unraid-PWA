@@ -236,6 +236,7 @@ export default function App() {
             pendingAction={app.dockerAction?.containerId===selectedDocker.id&&app.dockerAction.serverId===app.activeServerId?app.dockerAction.action:null}
             onClose={() => app.setDockerInfoOpenId(null)}
             onTemplateSaved={()=>{app.setDockerInfoOpenId(null);app.refreshData();}}
+            onFolderSaved={app.refreshData}
             onRequestAction={(action) => {
               if(dataWrite&&app.activeServerId&&app.docker?.serverId===app.activeServerId&&!app.docker.inventoryStale&&!app.dockerAction)
                 void app.runDockerAction(app.activeServerId,selectedDocker.id,action);
