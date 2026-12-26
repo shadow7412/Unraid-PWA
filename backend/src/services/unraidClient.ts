@@ -646,6 +646,57 @@ async function tryMutation(
   throw new Error(failures.join(" | "));
 }
 
+export class DockerDeleteRejected extends Error {
+  constructor(message:string,readonly status:403|409){super(message);}
+}
+const activeDockerDeletes=new Set<string>();
+export function hasDockerDeleteScopes(scopes:string[]):boolean {
+  // Some native releases omit scope headers. Their API remains the
+  // authoritative DELETE_ANY check; reject explicit unrelated scopes locally.
+  if(isUncertainScopes(scopes))return true;
+  return scopes.some(scope=>["admin","write","delete_any","docker:delete_any","delete_any:docker","write:docker","docker:write"].includes(scope.trim().toLowerCase()));
+}
+export function isFullDockerId(id:string):boolean{
+  return /^(?:[^:]+:)?[a-f0-9]{64}$/.test(id);
+}
+export const DELETE_DOCKER_STATES=["RUNNING","EXITED","PAUSED"] as const;
+export async function deleteContainer(containerId:string,name:string,state:string,expectedServerId:string):Promise<void>{
+  const server=await loadServer();
+  if(!server||server.id!==expectedServerId)throw new DockerDeleteRejected("Active server changed; reopen the confirmation.",409);
+  if(!hasWriteScopes(server.scopes)||!hasDockerDeleteScopes(server.scopes))throw new DockerDeleteRejected("Docker delete permission is required.",403);
+  if(!isFullDockerId(containerId)||!DELETE_DOCKER_STATES.some(value=>value===state))
+    throw new DockerDeleteRejected("Container identity or state is unavailable.",409);
+  const key=JSON.stringify([server.id,containerId]);
+  if(activeDockerDeletes.has(key))throw new DockerDeleteRejected("Container deletion is already being submitted.",409);
+  activeDockerDeletes.add(key);
+  try{
+    // A new exact inventory read, never a cached row or a name-based deletion.
+    const fresh=await gqlRequest<{docker?:{containers?:unknown}}>(
+      "query DockerDeleteIdentity { docker { containers { id names state } } }",{},server);
+    const rows=fresh.docker?.containers;
+    const matches=Array.isArray(rows)?rows.filter(row=>row?.id===containerId):[];
+    if(matches.length!==1||!Array.isArray(matches[0].names)||typeof matches[0].names[0]!=="string"||
+      matches[0].names[0].replace(/^\//,"")!==name||matches[0].state!==state)
+      throw new DockerDeleteRejected("Container identity or state changed; reopen the confirmation.",409);
+    const current=await loadServer();
+    if(!current||nativeProfileFingerprint(current)!==nativeProfileFingerprint(server))
+      throw new DockerDeleteRejected("Active server changed; reopen the confirmation.",409);
+    // Native deletion is deliberately forceful, as disclosed in confirmation.
+    // NO alternate mutation or retry on ambiguous error, no image removal.
+    try{
+      const deleted=await gqlRequest<{docker?:{removeContainer?:unknown}}>(
+        "mutation DockerDelete($id: PrefixedID!) { docker { removeContainer(id: $id, withImage: false) } }",{id:containerId},server);
+      if(deleted.docker?.removeContainer!==true)throw Error("Native API did not confirm container deletion.");
+    }finally{
+      // Both success and uncertain mutation outcomes require fresh inventory.
+      // Do not reuse a pre-write sample as evidence of the current state.
+      const cache=dockerCaches.get(server.id);
+      if(cache?.fingerprint===nativeProfileFingerprint(server))dockerCaches.delete(server.id);
+      notifyTelemetryChange(server.id);
+    }
+  }finally{activeDockerDeletes.delete(key);}
+}
+
 export async function runContainerAction(
   containerId: string,
   action: "start" | "stop" | "restart",

@@ -1,4 +1,4 @@
-import type { VmAction } from "../types";
+import type { DockerData, DockerDeleteTarget, VmAction } from "../types";
 
 const WRITE_ACTIONS = ["create_any", "create_own", "update_any", "update_own", "delete_any", "delete_own"];
 
@@ -11,6 +11,17 @@ export function hasLikelyWriteScopes(scopes: string[]): boolean {
       WRITE_ACTIONS.some((action) => normalized.includes(action))
     );
   });
+}
+
+export function hasDockerDeleteScopes(scopes:string[]):boolean {
+  if(scopes.length===0||(scopes.length===1&&scopes[0].toLowerCase()==="read:monitoring"))return true;
+  return scopes.some(scope=>["admin","write","delete_any","docker:delete_any","delete_any:docker","write:docker","docker:write"].includes(scope.trim().toLowerCase()));
+}
+export function dockerDeleteTarget(container:DockerData["containers"][number]|undefined,serverId:string|null,profileKey:string|null):DockerDeleteTarget|null{
+  const state=container?.stateLabel?.trim().toUpperCase();
+  if(!container||!serverId||!profileKey||!container.name||!(/^(?:[^:]+:)?[a-f0-9]{64}$/.test(container.id))||
+    (state!=="RUNNING"&&state!=="EXITED"&&state!=="PAUSED"))return null;
+  return {target:"docker-delete",id:container.id,name:container.name,state,serverId,profileKey};
 }
 
 export function isHttpUrl(value: string): boolean {
