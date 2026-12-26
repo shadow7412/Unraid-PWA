@@ -27,7 +27,8 @@ export default defineConfig({
           },
           {
             urlPattern: ({ request, sameOrigin, url }) =>
-              sameOrigin && request.mode === "navigate" && (url.pathname === "/" || url.pathname === "/container-tool"),
+              sameOrigin && request.mode === "navigate" &&
+              (url.pathname === "/" || url.pathname === "/container-tool" || /^\/(?:storage|shares|docker|vms|terminal)\/?$/.test(url.pathname)),
             handler: "NetworkOnly",
             options: {
               precacheFallback: {fallbackURL:"/index.html"},

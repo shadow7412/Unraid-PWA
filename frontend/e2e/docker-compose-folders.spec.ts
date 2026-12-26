@@ -82,7 +82,7 @@ async function mock(page:Page,getLayout:()=>DockerData["organizer"]){
   });
   await page.route("**/terminal-api/status?*",route=>route.fulfill({json:{host:false,container:false}}));
   await page.goto("/");
-  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("link",{name:"Docker",exact:true}).click();
   await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
   return requests;
 }
