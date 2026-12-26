@@ -1,0 +1,107 @@
+import copy, pathlib, tempfile, unittest, importlib.util, sys
+from unittest.mock import patch
+spec=importlib.util.spec_from_file_location("template_host",pathlib.Path(__file__).with_name("template-host.py"))
+mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+OLD="a"*64; NEW="b"*64; OTHER="c"*64
+XML=b'<Container><Name>example</Name><Repository>example:v1</Repository><Network>bridge</Network></Container>'
+def sample(id=OLD,name="example",running=True):
+    return {"Id":id,"Name":"/"+name,"Image":"sha256:old","State":{"Status":"running" if running else "exited","Running":running},
+        "Config":{"Image":"example:v1","Labels":{"net.unraid.docker.managed":"dockerman","keep":"yes"},"Env":["TOKEN=untouched"],"ExposedPorts":{"8080/tcp":{}},"Cmd":["keep"]},
+        "HostConfig":{"NetworkMode":"bridge","Binds":["/mnt/user/example:/config:rw"],"PortBindings":{"8080/tcp":[{"HostIp":"0.0.0.0","HostPort":"8090"}]},"ReadonlyRootfs":True},
+        "Mounts":[{"Type":"bind","Source":"/mnt/user/example","Destination":"/config","RW":True}],
+        "NetworkSettings":{"Networks":{"bridge":{"IPAMConfig":None,"Aliases":None,"Links":None}},"Ports":{"8080/tcp":[{"HostIp":"0.0.0.0","HostPort":"8090"}]}}}
+class FakeEngine:
+    def __init__(self,running=True):
+        self.items={OLD:sample(running=running)};self.events=[];self.fail_start=False
+    def inspect(self,id):
+        return copy.deepcopy(self.items[self.resolve(id)])
+    def resolve(self,id):
+        if id in self.items:return id
+        return next(k for k,v in self.items.items() if v["Name"]=="/"+id)
+    def image(self,ref):return {"Id":"sha256:old" if ref in ("example:v1","sha256:old") else "sha256:new","Config":{}}
+    def pull(self,ref):self.events.append(("pull",ref))
+    def running(self):return [copy.deepcopy(v) for v in self.items.values() if v["State"]["Running"]]
+    def stop(self,id):self.events.append(("stop",id));self.items[id]["State"]={"Status":"exited","Running":False}
+    def rename(self,id,name):self.events.append(("rename",id));self.items[id]["Name"]="/"+name
+    def start(self,id):
+        self.events.append(("start",id))
+        if self.fail_start and id==NEW:raise RuntimeError("failed")
+        self.items[id]["State"]={"Status":"running","Running":True}
+    def remove(self,id):self.events.append(("remove",id));del self.items[id]
+    def exists(self,name):
+        try:return self.inspect(name)
+        except StopIteration:return None
+    def create(self,name,config):
+        self.events.append(("create",name));old=self.items[OLD]
+        cfg=copy.deepcopy(config);host=cfg.pop("HostConfig");nets=cfg.pop("NetworkingConfig")["EndpointsConfig"]
+        mounts=[]
+        for bind in host.get("Binds") or []:
+            source,target,*mode=bind.split(":")
+            mounts.append({"Type":"bind","Source":source,"Destination":target,"RW":not mode or mode[0]!="ro"})
+        self.items[NEW]={"Id":NEW,"Name":"/"+name,"Image":self.image(cfg["Image"])["Id"],"Config":cfg,"HostConfig":host,"Mounts":mounts,
+                         "State":{"Status":"created","Running":False},"NetworkSettings":{"Networks":nets,"Ports":host.get("PortBindings",{})}}
+        return NEW
+class TemplateHostTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.root=pathlib.Path(self.temp.name);self.engine=FakeEngine()
+        self.path=self.root/"my-example.xml";self.path.write_bytes(XML)
+    def tearDown(self):self.temp.cleanup()
+    def request(self,changes=None,adopt=False):
+        old=self.engine.inspect(OLD)
+        return {"action":"save","id":OLD,"revision":mod.revision(old),"templateRevision":None if adopt else mod.digest(XML),
+            "adopt":adopt,"changes":changes or [{"kind":"set","type":"Port","target":"8080","value":"8091","mode":"tcp"}],"xml":XML.decode().replace("</Container>","<!--changed--></Container>")}
+    def test_success_preserves_untouched_running_config_and_removes_old_without_force(self):
+        original=self.engine.inspect(OLD)
+        result=mod.save(self.engine,self.request(),self.root,self.root)
+        self.assertEqual(result["containerId"],NEW)
+        self.assertNotIn(OLD,self.engine.items)
+        self.assertEqual(self.engine.items[NEW]["Config"],original["Config"])
+        self.assertEqual(self.engine.items[NEW]["HostConfig"]["PortBindings"]["8080/tcp"][0]["HostPort"],"8091")
+        self.assertEqual(self.engine.items[NEW]["Mounts"],original["Mounts"])
+        self.assertIn(b"<!--changed-->",self.path.read_bytes())
+        self.assertFalse(any(e[0]=="pull" for e in self.engine.events))
+    def test_conflict_names_exact_running_container_no_stop_or_template_write(self):
+        other=sample(OTHER,"conflict")
+        other["NetworkSettings"]["Ports"]={"9000/tcp":[{"HostIp":"127.0.0.1","HostPort":"8091"}]}
+        self.engine.items[OTHER]=other
+        with self.assertRaises(mod.Collision) as caught:mod.save(self.engine,self.request(),self.root,self.root)
+        self.assertEqual(caught.exception.conflicts,{"Port:8080/tcp":["conflict"]})
+        self.assertEqual(self.engine.events,[]);self.assertEqual(self.path.read_bytes(),XML)
+        self.engine.items[OTHER]["State"]["Running"]=False
+        mod.save(self.engine,self.request(),self.root,self.root)
+    def test_protocol_separation_and_own_id(self):
+        other=sample(OTHER,"udp")
+        other["NetworkSettings"]["Ports"]={"9000/udp":[{"HostIp":"0.0.0.0","HostPort":"8091"}]}
+        self.engine.items[OTHER]=other
+        self.assertEqual(mod.conflicts(self.engine,self.engine.inspect(OLD),{"PortBindings":{"8080/tcp":[{"HostIp":"","HostPort":"8091"}]}}),{})
+        self.assertTrue(mod.binding_overlap("0.0.0.0","127.0.0.1"))
+        self.assertFalse(mod.binding_overlap("127.0.0.1","127.0.0.2"))
+    def test_failed_start_rolls_back_container_and_xml(self):
+        original=self.engine.inspect(OLD);self.engine.fail_start=True
+        with self.assertRaises(RuntimeError):mod.save(self.engine,self.request(),self.root,self.root)
+        self.assertEqual(self.engine.inspect(OLD),original)
+        self.assertNotIn(NEW,self.engine.items);self.assertEqual(self.path.read_bytes(),XML)
+    def test_adopt_adds_only_manager_label_and_stays_stopped(self):
+        self.engine=FakeEngine(False);del self.engine.items[OLD]["Config"]["Labels"][mod.MANAGER];self.path.unlink()
+        original=self.engine.inspect(OLD)
+        req=self.request(adopt=True);req["changes"]=[]
+        mod.save(self.engine,req,self.root,self.root)
+        new=self.engine.inspect(NEW);expected=original["Config"];expected["Labels"][mod.MANAGER]="dockerman"
+        self.assertEqual(new["Config"],expected);self.assertFalse(new["State"]["Running"]);self.assertTrue(self.path.exists())
+    def test_stale_and_compose_and_template_symlink_rejected(self):
+        req=self.request();self.path.write_bytes(XML+b" ")
+        with self.assertRaisesRegex(mod.Reject,"changed"):mod.save(self.engine,req,self.root,self.root)
+        self.path.write_bytes(XML);self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]="stack"
+        with self.assertRaisesRegex(mod.Reject,"Compose"):mod.load(self.engine,OLD,self.root)
+        del self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]
+        self.path.unlink();self.path.symlink_to(self.root/"elsewhere.xml")
+        with self.assertRaisesRegex(mod.Reject,"regular"):mod.load(self.engine,OLD,self.root)
+        self.assertEqual(self.engine.events,[])
+    def test_directory_suggestions_only_immediate_real_dirs_inside_bind(self):
+        storage=self.root/"storage";storage.mkdir();(storage/"alpha").mkdir();(storage/"alpha"/"nested").mkdir();(storage/"file.txt").write_text("private")
+        outside=self.root/"outside";outside.mkdir();(storage/"bad").symlink_to(outside,target_is_directory=True)
+        self.engine.items[OLD]["Mounts"][0]["Source"]=str(storage)
+        self.assertEqual(mod.directory_suggestions(self.engine,OLD,str(storage)+"/",self.root),[str(storage/"alpha")])
+        with self.assertRaisesRegex(mod.Reject,"outside"):mod.directory_suggestions(self.engine,OLD,str(storage/"bad")+"/",self.root)
+        with self.assertRaisesRegex(mod.Reject,"Invalid"):mod.directory_suggestions(self.engine,OLD,str(storage)+"/../",self.root)
+if __name__=="__main__":unittest.main()
