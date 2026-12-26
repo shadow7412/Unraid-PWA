@@ -390,31 +390,117 @@ export function validateDockerLogs(id: string, value: unknown): {containerId:str
   return {containerId:id,lines};
 }
 
-export async function fetchDocker(): Promise<DockerResponse> {
-  const server = await loadServer();
-  if (!server) throw new Error("Server not configured yet.");
-  // This query is intentionally independent: older Unraid versions or an
-  // organizer permission error must not invalidate the ordinary Docker list.
-  const organizer = () => gqlRequest<{ docker?: { organizer?: unknown } }>(
-    "query DockerOrganizer { docker { organizer { views { id rootId flatEntries { id type name parentId position meta { id names } } } } } }", {}, server,
-  ).then((data) => data.docker?.organizer).catch(() => null);
-  const queries = [
-    "query Docker { docker { containers { id names image iconUrl webUiUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
-    "query Docker { docker { containers { id names image iconUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
-    "query Docker { docker { containers { id names image webUiUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
-    "query Docker { docker { containers { id names image labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
-  ];
-  let lastError: unknown = null;
-  for (const query of queries) {
-    try {
-      const data = await gqlRequest<unknown>(query, {}, server);
-      return { ...await withLegacyFolderView(mapDocker(data, await organizer()), data, server.id), serverId: server.id };
-    } catch (error) {
-      if(!isSchemaCompatibilityError(error))throw error;
-      lastError=error;
+// Docker inventory and optional grouping have distinct lifetimes. The native
+// organizer contains layout metadata, not the changing running/stopped state.
+const DOCKER_ORGANIZER_INTERVAL=30_000; // same as dashboard detail refresh cadence
+const DOCKER_ICON_CACHE_INTERVAL=300_000; // existing browser icon cache lifetime
+const DOCKER_QUERIES=[
+  "query Docker { docker { containers { id names image iconUrl webUiUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
+  "query Docker { docker { containers { id names image iconUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
+  "query Docker { docker { containers { id names image webUiUrl labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
+  "query Docker { docker { containers { id names image labels status state created autoStart hostConfig { networkMode } ports { privatePort publicPort type } } } }",
+] as const;
+type IconMetadata=Pick<DockerResponse["containers"][number],"name"|"image"|"iconUrl">;
+type IconResult={data:Buffer;contentType:string}|null;
+type IconEntry={metadata:string;expires:number;promise:Promise<IconResult>};
+type DockerCache={
+  fingerprint:string; variant:number|null; raw:unknown; rawPending:Promise<unknown>|null;
+  mapped:DockerResponse|null; updatedAt:number|null; retryAt:number; failures:number; failed:boolean; refreshing:boolean;
+  organizer:unknown; organizerAttemptedAt:number|null; organizerPending:Promise<unknown>|null;
+  iconRows:Map<string,IconMetadata>; icons:Map<string,IconEntry>;
+};
+const dockerCaches=new Map<string,DockerCache>();
+function dockerCache(server:StoredServer):DockerCache{
+  const fingerprint=nativeProfileFingerprint(server);
+  const prior=dockerCaches.get(server.id);
+  if(prior?.fingerprint===fingerprint)return prior;
+  const state:DockerCache={fingerprint,variant:null,raw:null,rawPending:null,mapped:null,updatedAt:null,retryAt:0,failures:0,failed:false,refreshing:false,
+    organizer:null,organizerAttemptedAt:null,organizerPending:null,iconRows:new Map(),icons:new Map()};
+  dockerCaches.set(server.id,state);return state;
+}
+function readDockerRaw(server:StoredServer,state:DockerCache):Promise<unknown>{
+  if(state.rawPending)return state.rawPending;
+  const run=async()=>{
+    const all=DOCKER_QUERIES.map((_,i)=>i);
+    const variants=state.variant===null?all:[state.variant,...all.filter(i=>i!==state.variant)];
+    let lastError:unknown;
+    for(const index of variants){
+      try{
+        const raw=await gqlRequest<unknown>(DOCKER_QUERIES[index],{},server);
+        const data=raw as {docker?:{containers?:unknown}};
+        if(!Array.isArray(data?.docker?.containers))throw Error("Docker inventory unavailable");
+        state.variant=index;
+        return raw;
+      }catch(error){
+        if(!isSchemaCompatibilityError(error))throw error;
+        state.variant=null;lastError=error;
+      }
     }
+    throw lastError instanceof Error?lastError:Error("Docker query failed");
+  };
+  const pending=run();
+  state.rawPending=pending;
+  void pending.finally(()=>{if(state.rawPending===pending)state.rawPending=null;}).catch(()=>undefined);
+  return pending;
+}
+function readDockerOrganizer(server:StoredServer,state:DockerCache):Promise<unknown>{
+  if(state.organizerPending)return state.organizerPending;
+  state.organizerAttemptedAt=Date.now();
+  const pending=gqlRequest<{docker?:{organizer?:unknown}}>(
+    "query DockerOrganizer { docker { organizer { views { id rootId flatEntries { id type name parentId position meta { id names } } } } } }",{},server,
+  ).then(data=>data.docker?.organizer??null).catch(()=>null);
+  state.organizerPending=pending;
+  void pending.then(value=>{state.organizer=value;}).finally(()=>{if(state.organizerPending===pending)state.organizerPending=null;});
+  return pending;
+}
+async function groupDocker(server:StoredServer,raw:unknown,organizer:unknown){
+  return {...await withLegacyFolderView(mapDocker(raw,organizer),raw,server.id),serverId:server.id};
+}
+function rememberIcons(state:DockerCache,mapped:DockerResponse){
+  const rows=new Map(mapped.containers.map(c=>[c.id,{name:c.name,image:c.image,iconUrl:c.iconUrl}]));
+  for(const [id,entry] of state.icons)if(!rows.has(id)||entry.metadata!==JSON.stringify(rows.get(id)))state.icons.delete(id);
+  state.iconRows=rows;
+}
+async function refreshDocker(server:StoredServer,state:DockerCache,interval:number){
+  try{
+    const raw=await readDockerRaw(server,state);
+    const mapped=await groupDocker(server,raw,state.organizer);
+    if(dockerCaches.get(server.id)!==state)return;
+    state.raw=raw;state.mapped=mapped;state.updatedAt=Date.now();state.failed=false;state.failures=0;state.retryAt=0;
+    rememberIcons(state,mapped);
+    // Publish real inventory immediately, including any configured local
+    // folders. Native grouping may arrive later; it cannot withhold the list.
+    if(state.organizerAttemptedAt===null||Date.now()-state.organizerAttemptedAt>=DOCKER_ORGANIZER_INTERVAL){
+      const organizer=await readDockerOrganizer(server,state);
+      if(dockerCaches.get(server.id)!==state||state.raw!==raw)return;
+      state.mapped=await groupDocker(server,raw,organizer);
+    }
+  }catch{state.failed=true;state.failures++;state.retryAt=Date.now()+Math.min(60_000,interval*2**state.failures);}
+  finally{state.refreshing=false;}
+}
+export function readProgressiveDocker(server:StoredServer,intervalMs:unknown){
+  const n=Number(intervalMs);const interval=Number.isFinite(n)&&n>0?Math.min(30_000,Math.max(2_000,n)):5_000;
+  const state=dockerCache(server),now=Date.now();
+  if(!state.refreshing&&now>=state.retryAt&&(state.updatedAt===null||now-state.updatedAt>=interval)){
+    state.refreshing=true;void refreshDocker(server,state,interval);
   }
-  throw lastError instanceof Error ? lastError : new Error("Docker query failed.");
+  const stale=state.failed||(state.updatedAt!==null&&now-state.updatedAt>interval+REQUEST_TIMEOUT_MS);
+  return {docker:state.mapped,refreshing:state.refreshing,updatedAt:state.updatedAt,stale,
+    organizerRefreshing:state.organizerAttemptedAt===null||state.organizerPending!==null};
+}
+export async function fetchDocker():Promise<DockerResponse>{
+  const server=await loadServer();
+  if(!server)throw Error("Server not configured yet.");
+  const state=dockerCache(server);
+  const raw=await readDockerRaw(server,state);
+  // Explicit complete reads (including folder-action authorization) validate
+  // current metadata. A stale grouping must never authorize a write.
+  const organizer=await readDockerOrganizer(server,state);
+  const mapped=await groupDocker(server,raw,organizer);
+  const current=await loadServer();
+  if(!current||nativeProfileFingerprint(current)!==state.fingerprint||dockerCaches.get(server.id)!==state)throw Error("Active server changed");
+  rememberIcons(state,mapped);
+  return mapped;
 }
 
 export async function fetchVms(): Promise<VmsResponse> {
@@ -616,62 +702,38 @@ function sanitizeForIconPath(value: string): string {
     .replace(/[^a-z0-9._-]+/g, "-");
 }
 
-function toAbsoluteUrl(baseUrl: string, urlOrPath: string): string {
-  if (/^https?:\/\//i.test(urlOrPath)) {
-    return urlOrPath;
+export async function fetchDockerIcon(containerId:string,expectedServerId?:string):Promise<IconResult>{
+  const server=await loadServer();
+  if(!server||(expectedServerId&&server.id!==expectedServerId))return null;
+  const state=dockerCache(server),meta=state.iconRows.get(containerId);
+  // Each successful inventory supplies the same name/image/icon metadata.
+  // Never enqueue a separate native GraphQL request for every visible image.
+  if(!meta)return null;
+  const metadata=JSON.stringify(meta),prior=state.icons.get(containerId);
+  async function stillAuthorized(result:IconResult){
+    const current=await loadServer();
+    return current&&nativeProfileFingerprint(current)===state.fingerprint&&dockerCaches.get(current.id)===state?result:null;
   }
-  return `${baseUrl.replace(/\/$/, "")}/${urlOrPath.replace(/^\//, "")}`;
-}
-
-export async function fetchDockerIcon(
-  containerId: string,
-): Promise<{ data: Buffer; contentType: string } | null> {
-  const server = await loadServer();
-  if (!server) {
-    return null;
-  }
-
-  const meta = await gqlRequest<{
-    docker?: {
-      container?: {
-        names?: string[];
-        image?: string;
-        labels?: Record<string, unknown>;
-      };
-    };
-  }>(
-    "query DockerIconMeta($id: PrefixedID!) { docker { container(id: $id) { names image labels } } }",
-    { id: containerId },
-  ).catch(() => null);
-
-  const container = meta?.docker?.container;
-  if (!container) {
-    return null;
-  }
-
-  const firstName = (container.names?.[0] ?? "").replace(/^\//, "");
-  const imageName = (container.image ?? "").split("/").pop()?.split(":")[0] ?? "";
-  const labels = container.labels ?? {};
-  const labelIcon = typeof labels["net.unraid.docker.icon"] === "string" ? labels["net.unraid.docker.icon"] : "";
-  const nameSlug = sanitizeForIconPath(firstName);
-  const imageSlug = sanitizeForIconPath(imageName);
-  const candidates = [
-    labelIcon,
-    `/plugins/dynamix.docker.manager/images/${nameSlug}-icon.png`,
-    `/plugins/dynamix.docker.manager/images/${nameSlug}.png`,
-    `/plugins/dynamix.docker.manager/images/${imageSlug}-icon.png`,
-    `/plugins/dynamix.docker.manager/images/${imageSlug}.png`,
-    `/plugins/dynamix.docker.manager/images/${nameSlug}.jpg`,
-    `/plugins/dynamix.docker.manager/images/${imageSlug}.jpg`,
-  ].filter((item) => item.length > 0);
-
-  for (const candidate of candidates) {
-    const absolute = toAbsoluteUrl(server.baseUrl, candidate);
-    const icon = await requestBinary(server.apiKey, server.trustSelfSigned, absolute);
-    if (icon) {
-      return icon;
+  if(prior?.metadata===metadata&&Date.now()<prior.expires)return stillAuthorized(await prior.promise);
+  const nameSlug=sanitizeForIconPath(meta.name),imageSlug=sanitizeForIconPath(meta.image.split("/").pop()?.split(":")[0]??"");
+  const candidates=[meta.iconUrl,...[nameSlug,imageSlug].filter(Boolean).flatMap(slug=>[
+    `/plugins/dynamix.docker.manager/images/${slug}-icon.png`,
+    `/plugins/dynamix.docker.manager/images/${slug}.png`,
+    `/plugins/dynamix.docker.manager/images/${slug}.jpg`,
+  ])].filter(Boolean);
+  const promise=(async()=>{
+    for(const candidate of new Set(candidates)){
+      try{
+        const absolute=new URL(candidate,server.baseUrl);
+        // Native API keys are only sent to the configured Unraid origin.
+        // External genuine icons remain direct, no-referrer browser images.
+        if(absolute.origin!==new URL(server.baseUrl).origin||absolute.username||absolute.password)continue;
+        const icon=await requestBinary(server.apiKey,server.trustSelfSigned,absolute.href);
+        if(icon)return icon;
+      }catch{/* Invalid icon URL, try local metadata candidates. */}
     }
-  }
-
-  return null;
+    return null;
+  })();
+  state.icons.set(containerId,{metadata,expires:Date.now()+DOCKER_ICON_CACHE_INTERVAL,promise});
+  return stillAuthorized(await promise);
 }

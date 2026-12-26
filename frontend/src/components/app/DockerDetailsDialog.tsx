@@ -58,7 +58,7 @@ export function DockerDetailsDialog({
             <DockerLogo
               name={container.name}
               iconUrl={container.iconUrl}
-              fallbackIconUrl={dockerIconProxyUrl(container.id)}
+              fallbackIconUrl={dockerIconProxyUrl(container.id,nativeServer?.id)}
             />
             <div className="docker-dialog-title">
               <h3>{container.name}</h3>

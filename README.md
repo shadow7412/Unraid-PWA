@@ -180,7 +180,21 @@ all containers visible in the normal list. Organization is read-only: no
 plugin config is modified; existing container actions retain their usual
 permissions and confirmations. If the host replaces the mounted file instead
 of editing its contents in place, remount the updated file when needed.
-No host access is required unless the operator opts in.
+No host access is required unless the operator opts in. Mount just the Docker
+JSON file, not the entire plugin/config directory or Docker socket. The
+backend only reads the file; editing and writing folder metadata remain in
+Unraid. The mount must be readable by the existing PWA process without changing
+its user or privileges.
+
+The Docker tab receives an immediate profile-scoped cached snapshot and refreshes
+real inventory independently of the native organizer. Local FolderView metadata
+can appear with the first inventory sample, while native grouping refreshes on
+the slower dashboard detail cadence. Icon fallback uses the exact metadata already
+returned with inventory instead of querying each container individually. Local
+icon requests stay on the configured Unraid origin; third-party icon URLs are
+rendered as ordinary browser images without the Unraid API key. Whole-folder
+actions still re-read authoritative native and configured folder metadata before
+any confirmed start/stop operation.
 
 ### Native dashboard plugin inventory
 

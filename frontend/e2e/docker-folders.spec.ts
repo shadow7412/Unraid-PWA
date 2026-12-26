@@ -30,6 +30,7 @@ type MockOptions = {
   requests?: Array<{ path: string; serverId: string | undefined }>;
   failId?: string;
   allowSetup?: boolean;
+  progressive?: () => {layout:unknown;refreshing:boolean;stale:boolean};
 };
 async function mockApi(page: import("@playwright/test").Page, layout: unknown, options: MockOptions = {}) {
   await page.route("**/api/**", async (route) => {
@@ -49,6 +50,11 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
       "/api/vms": { vms: [] },
       "/api/docker": { summary: { running: 2, stopped: 1 }, containers: options.rows ?? containers, organizer: options.getLayout ? options.getLayout() : layout, serverId: options.getServerId?.() ?? "demo" },
     };
+    if(pathname==="/api/docker"&&route.request().headers()["x-unraid-docker-progressive"]==="1"&&options.progressive){
+      const snapshot=options.progressive();
+      const response={docker:{...(payloads[pathname] as object),organizer:snapshot.layout,organizerSource:snapshot.layout?"legacy":"flat"},updatedAt:Date.now(),refreshing:snapshot.refreshing,organizerRefreshing:snapshot.refreshing,stale:snapshot.stale};
+      await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(response)});return;
+    }
     if (pathname.startsWith("/api/docker/") && route.request().method() === "POST") {
       options.requests?.push({ path: pathname, serverId: route.request().headers()["x-unraid-server-id"] });
       const failed = pathname.includes(`/${options.failId}/`);
@@ -243,4 +249,21 @@ test("small screen keeps complete status and compact digest, details preserve fu
   await expect(dialog.getByText("Unknown",{exact:true})).toBeVisible();
   await expect(dialog.getByRole("checkbox",{name:"Autostart"})).toBeDisabled();
   expect(requests).toEqual([]);
+});
+
+
+test("progressive Docker starts showing inventory before folder metadata and disables stale actions",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  let grouped=false,stale=false;
+  await mockApi(page,organizer,{write:true,progressive:()=>({layout:grouped?organizer:null,refreshing:!grouped,stale})});
+  await expect(page.getByRole("heading",{name:"Alpha"})).toBeVisible();
+  await expect(page.getByText("No folder groups supplied by this server.")).toHaveCount(0);
+  grouped=true;
+  await expect(page.getByRole("button",{name:/Services 1\/2 running/})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Gamma"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Actions for Services"})).toBeVisible();
+  stale=true;
+  await expect(page.getByText("Last known inventory · refresh unavailable")).toBeVisible({timeout:12000});
+  await expect(page.getByRole("button",{name:"Actions for Services"})).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:"Gamma"})).toBeVisible();
 });

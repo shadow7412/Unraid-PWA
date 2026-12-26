@@ -19,6 +19,7 @@ import {
   fetchArray,
   fetchUnassigned,
   fetchDocker,
+  readProgressiveDocker,
   fetchDockerIcon,
   fetchDockerLogs,
   fetchShares,
@@ -399,6 +400,12 @@ apiRouter.get("/array/unassigned", async (req,res) => {
 
 apiRouter.get("/docker", async (req, res) => {
   try {
+    if(req.get("x-unraid-docker-progressive")==="1"){
+      const server=await loadServer();
+      if(!server||req.get("x-unraid-server-id")!==server.id){res.status(409).json({error:"Active server changed"});return;}
+      res.setHeader("Cache-Control","no-store");
+      res.json(readProgressiveDocker(server,req.get("x-unraid-docker-interval")));return;
+    }
     await scopedRead(req,res,fetchDocker);
   } catch (error) {
     res.status(500).json({
@@ -423,13 +430,13 @@ apiRouter.get("/docker/:id/logs", (req,res,next)=>{
 
 apiRouter.get("/docker/:id/icon", async (req, res) => {
   try {
-    const icon = await fetchDockerIcon(req.params.id);
+    const icon = await fetchDockerIcon(req.params.id,typeof req.query.serverId==="string"?req.query.serverId:undefined);
     if (!icon) {
       res.status(404).end();
       return;
     }
     res.setHeader("content-type", icon.contentType);
-    res.setHeader("cache-control", "public, max-age=300");
+    res.setHeader("cache-control", "private, no-store");
     res.send(icon.data);
   } catch {
     res.status(404).end();

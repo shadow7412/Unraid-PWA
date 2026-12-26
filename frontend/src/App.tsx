@@ -293,6 +293,7 @@ export default function App() {
           }
           onCancel={() => app.setPendingAction(null)}
           onConfirm={() => {
+            if(app.pendingAction?.target==="docker"&&(!dataWrite||app.docker?.inventoryStale)){app.setPendingAction(null);return;}
             void app.runAction();
           }}
         />

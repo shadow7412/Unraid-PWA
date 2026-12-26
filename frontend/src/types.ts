@@ -154,6 +154,8 @@ export type DockerData = {
   summary: { running: number; stopped: number };
   organizer?: DockerOrganizerNode[] | null;
   organizerSource?: "native" | "legacy" | "flat";
+  organizerRefreshing?: boolean;
+  inventoryStale?: boolean;
   containers: Array<{
     id: string;
     name: string;

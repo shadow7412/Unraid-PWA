@@ -115,6 +115,6 @@ export function vmActionLabel(action: VmAction): string {
   return action.charAt(0).toUpperCase() + action.slice(1);
 }
 
-export function dockerIconProxyUrl(containerId: string): string {
-  return `/api/docker/${encodeURIComponent(containerId)}/icon`;
+export function dockerIconProxyUrl(containerId: string,serverId?:string): string {
+  return `/api/docker/${encodeURIComponent(containerId)}/icon${serverId?"?serverId="+encodeURIComponent(serverId):""}`;
 }
