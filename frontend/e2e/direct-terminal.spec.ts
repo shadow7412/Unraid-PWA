@@ -392,6 +392,13 @@ test("install manifest loads the existing auth cookie and provides standalone ra
 
 test("shell links open inline normally, split into a separate session on middle-click, and pop out closes inline",async({page,context})=>{
   const recorded=await fixture(page,{allTabs:true});
+  const opens=()=>recorded.filter(r=>r.includes("/terminal-api/ws?")).length;
+  // The screen is mounted before the lazy emulator imports and WebSocket
+  // handshake finish. Wait for the ready state before closing a real session.
+  const ready=async(target:Page,count:number)=>{
+    await expect(target.getByRole("button",{name:"Disconnect",exact:true})).toBeVisible();
+    await expect.poll(opens).toBe(count);
+  };
   await page.getByRole("button",{name:"Docker",exact:true}).click();
   await page.getByRole("button",{name:"Open info for Exact_Container"}).click();
   const sh=page.getByRole("link",{name:"sh",exact:true}), bash=page.getByRole("link",{name:"bash",exact:true});
@@ -401,16 +408,19 @@ test("shell links open inline normally, split into a separate session on middle-
   await bash.click({button:"middle"});
   const popup=await newPage;
   await expect(popup.getByLabel("Interactive terminal")).toBeVisible();
+  await ready(popup,1);
   await expect.poll(()=>recorded.filter(r=>r.includes("shell=bash")).length).toBe(1);
   await expect(page.getByLabel("Interactive terminal")).toHaveCount(0);
   await popup.close();
   await expect.poll(()=>recorded.filter(r=>r==="closed").length).toBe(1);
   await sh.click();
   await expect(page.getByLabel("Interactive terminal")).toBeVisible();
+  await ready(page,2);
   const popped=context.waitForEvent("page");
   await page.getByRole("link",{name:"Pop out",exact:true}).click();
   const pop=await popped;
   await expect(pop.getByLabel("Interactive terminal")).toBeVisible();
+  await ready(pop,3);
   await expect(page.getByLabel("Interactive terminal")).toHaveCount(0);
   await expect.poll(()=>recorded.filter(r=>r==="closed").length).toBe(2);
   await pop.close();
