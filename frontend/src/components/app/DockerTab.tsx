@@ -23,7 +23,7 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [folderPlan, setFolderPlan] = useState<FolderActionPlan | null>(null);
   // Do not offer writes for stale data from another server or an older BFF.
-  const folderWrites = Boolean(canWriteControls && activeServerId && docker?.serverId === activeServerId);
+  const folderWrites = Boolean(canWriteControls && activeServerId && docker?.serverId === activeServerId && !docker?.inventoryStale);
   const searching = dockerSearch.trim().length > 0;
   const nodes = docker ? filterDockerOrganizer(docker, dockerSearch) : [];
   const containers = new Map(docker?.containers.map((item) => [item.id, item]));
@@ -88,7 +88,7 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
         <FrostedCard className="docker-container-card" key={container.id}>
           <div className="row">
             <div className="docker-title">
-              <DockerLogo name={container.name} iconUrl={container.iconUrl} fallbackIconUrl={dockerIconProxyUrl(container.id)} />
+              <DockerLogo name={container.name} iconUrl={container.iconUrl} fallbackIconUrl={dockerIconProxyUrl(container.id,activeServerId??undefined)} />
               <h3 title={container.name}>{container.name}</h3>
             </div>
             <div className="docker-card-actions">
@@ -131,7 +131,8 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
           <IconRow label="Stopped" value={`${docker?.summary.stopped ?? "—"}`} icon={CircleX} />
         </div>
       </FrostedCard>
-      {docker?.organizerSource === "flat" && <p className="docker-search-count">No folder groups supplied by this server.</p>}
+      {docker?.organizerSource === "flat" && !docker?.organizerRefreshing && <p className="docker-search-count">No folder groups supplied by this server.</p>}
+      {docker?.inventoryStale && <p className="docker-search-count">Last known inventory · refresh unavailable</p>}
       {docker?.organizerSource === "legacy" && <p className="docker-search-count">FolderView layout · read-only organization</p>}
       {searching && <p className="docker-search-count">{countDockerOrganizer(nodes)} results · matching folders open automatically</p>}
       <div className="docker-list">

@@ -103,6 +103,7 @@ export function useUnraidPolling(input:Input):void {
       input.setDataProfileKey(profileKey);
     }
     if(input.offline&&tab==="overview")input.setOverview(markStale);
+    if(input.offline&&tab==="docker")input.setDocker(previous=>previous?{...previous,inventoryStale:true}:null);
     if(!serverId||!input.setupDone||input.offline||tab==="terminal")return;
     let stopped=false;let timer:number;let running=false;let controller:AbortController|null=null;let failures=0;
     let refreshing=false;
@@ -143,10 +144,27 @@ export function useUnraidPolling(input:Input):void {
           }
           case "array":{const value=await callApi<ArrayData>("/api/array",opts);if(valid())input.setArrayData(value);break;}
           case "shares":{const value=await callApi<SharesData>("/api/shares",opts);if(valid())input.setSharesData(value);break;}
-          case "docker":{const value=await callApi<DockerData>("/api/docker",opts);if(valid()){
-            if(value.serverId&&value.serverId!==serverId)throw new Error("Active server changed");
-            input.setDocker(value);
-          }break;}
+          case "docker":{
+            const value=await callApi<DockerData|{docker:DockerData|null;refreshing:boolean;updatedAt:number|null;stale:boolean;organizerRefreshing:boolean}>(
+              "/api/docker",{...opts,headers:{...opts.headers,"x-unraid-docker-progressive":"1","x-unraid-docker-interval":String(input.updateIntervalMs)}});
+            if(!valid())return;
+            // A legacy BFF may still return a complete stand-alone inventory.
+            if(!value||typeof value!=="object")throw Error("Invalid Docker inventory");
+            if("docker" in value){
+              if(typeof value.refreshing!=="boolean"||typeof value.stale!=="boolean"||typeof value.organizerRefreshing!=="boolean")throw Error("Invalid Docker snapshot");
+              refreshing=value.refreshing;
+              if(value.docker){
+                if(value.docker.serverId!==serverId)throw Error("Active server changed");
+                input.setDocker({...value.docker,organizerRefreshing:value.organizerRefreshing,inventoryStale:value.stale});
+                input.setDataState(value.stale?"unavailable":"ready");
+                failures=value.stale?failures+1:0;
+              }else if(value.refreshing){input.setDataState("loading");failures=0;}
+              else{input.setDataState("unavailable");failures++;}
+              return;
+            }
+            if(value.serverId&&value.serverId!==serverId)throw Error("Active server changed");
+            input.setDocker(value);break;
+          }
           case "vms":{const value=await callApi<VmsData>("/api/vms",opts);if(valid())input.setVmsData(value);break;}
         }
         if(valid()){input.setDataState("ready");failures=0;}
@@ -154,6 +172,7 @@ export function useUnraidPolling(input:Input):void {
         if(valid()){
           refreshing=false;failures++;input.setDataState("unavailable");
           if(tab==="overview")input.setOverview(markStale);
+          if(tab==="docker")input.setDocker(previous=>previous?{...previous,inventoryStale:true}:null);
         }
       }finally{
         running=false;controller=null;schedule();
