@@ -37,3 +37,33 @@ it("owner folder cache is coalesced, demand-only, and isolated by session/profil
   assert.equal(requests,4);await new Promise(r=>setTimeout(r,10));
   const guest=readOwnerFolderView(profile,"session=guest",env,fetcher);assert.equal(guest.value,null);assert.equal(guest.refreshing,false);
 });
+
+it("verified folder save updates only authorized exact-profile websocket entries, never pending guest or foreign profile",async()=>{
+  const {ownerFolderMembership,cachedOwnerFolderView}=await import("./ownerFolderView.js");
+  const p={...profile,id:"membership-test"};
+  let release!:()=>void;const gate=new Promise<void>(r=>release=r);
+  const reader:typeof fetch=async(_input,opts)=>{
+    const cookie=(opts?.headers as Record<string,string>).cookie;
+    if(cookie==="session=pending"){await gate;return new Response(null,{status:403});}
+    return new Response(JSON.stringify({serverId:p.id,folders}),{status:200});
+  };
+  const a=readOwnerFolderView(p,"session=a",env,reader).key;
+  const b=readOwnerFolderView(p,"session=b",env,reader).key;
+  const guest=readOwnerFolderView(p,"session=pending",env,reader).key;
+  await new Promise(r=>setTimeout(r,10));
+  const updated={a:{...folders.a,containers:[]}};
+  const input={action:"folder-save",id:"a".repeat(64),revision:"b".repeat(64),folderId:null};
+  const writer:typeof fetch=async(url,opts)=>{
+    assert.equal(String(url),"https://pwa.example.test/terminal-api/docker-template?server=membership-test");
+    assert.equal(opts?.redirect,"manual");assert.equal(JSON.parse(String(opts?.body)).action,"folder-save");
+    return new Response(JSON.stringify({ok:true,result:{revision:"c".repeat(64),folderId:null,folders:[{id:"a",name:"Fixture folder"}],noFolderAllowed:true,folderMetadata:updated}}));
+  };
+  const result=await ownerFolderMembership(p,"session=a",input,env,writer);
+  assert.equal(result.status,200);assert.ok(!JSON.stringify(result.body).includes("folderMetadata"));
+  assert.deepEqual(cachedOwnerFolderView(p,a).value,updated);assert.deepEqual(cachedOwnerFolderView(p,b).value,updated);
+  assert.equal(cachedOwnerFolderView(p,guest).value,null);
+  assert.equal(cachedOwnerFolderView({...p,apiKey:"changed"},a).value,null);
+  release();await new Promise(r=>setTimeout(r,10));assert.equal(cachedOwnerFolderView(p,guest).value,null);
+  const denied=await ownerFolderMembership(p,"session=a",input,env,async()=>new Response(null,{status:302,headers:{location:"https://evil.test"}}));
+  assert.equal(denied.status,403);assert.deepEqual(cachedOwnerFolderView(p,a).value,updated);
+});

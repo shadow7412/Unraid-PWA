@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { makeAdoptionDraft, planTemplatePatch, readTemplateView, templateEditorEligibility, validateTemplateRuntimeChanges } from "./templatePatch.js";
 const hostProgram=readFileSync(new URL("./template-host.py",import.meta.url),"utf8");
 const fixedCommand="python3 -c '"+hostProgram.replaceAll("'","'\\''")+"'";
@@ -7,8 +8,9 @@ const MAX_BYTES=1024*1024;
 const imageReference=/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/;
 export function requestSchema(input){
   if(!input||typeof input!=="object"||Array.isArray(input)||!ID.test(input.id??""))throw Error("Invalid container identity");
-  const allowedKeys=input.action==="load"?["id","action"]:input.action==="directories"?["id","action","value"]:input.action==="save"?["id","action","revision","templateRevision","changes"]:[];
+  const allowedKeys=input.action==="folder-load"?["id","action"]:input.action==="folder-save"?["id","action","revision","folderId"]:input.action==="load"?["id","action"]:input.action==="directories"?["id","action","value"]:input.action==="save"?["id","action","revision","templateRevision","changes"]:[];
   if(!allowedKeys.length||Object.keys(input).some(k=>!allowedKeys.includes(k)))throw Error("Invalid editor request");
+  if(input.action==="folder-save"&&(!ID.test(input.revision??"")||!(input.folderId===null||typeof input.folderId==="string")))throw Error("Invalid folder membership revision");
   if(input.action==="directories"&&(typeof input.value!=="string"||!input.value.startsWith("/")||input.value.split("/").includes("..")||input.value.includes("\0")))throw Error("Invalid host path");
   if(input.action==="save"){
     if(!ID.test(input.revision??"")||!(input.templateRevision===null||ID.test(input.templateRevision??""))||!Array.isArray(input.changes))throw Error("Invalid editor revision");
@@ -147,10 +149,39 @@ function model(load){
   return {action:capability.action,view:actualView,xml:load.template??staged.xml,warnings:staged?.warnings??[],revision:load.revision,templateRevision:load.templateRevision};
 }
 
+function folderModel(raw){
+  const folders=Object.entries(raw.folders);
+  const explicit=folders.find(([,folder])=>folder.containers.some(n=>n.replace(/^\//,"")===raw.name));
+  let automatic;
+  try{
+    const matches=runInNewContext("patterns.map(pattern=>{try{return !!pattern&&new RegExp(pattern).test(name)}catch{return false}})",
+      {patterns:folders.map(([,folder])=>folder.regex),name:raw.name},{timeout:200});
+    automatic=folders.find(([,folder],i)=>matches[i]||folder.name===raw.label);
+  }catch{
+    // A timed-out regex cannot prove that No folder really removes this group.
+    return {revision:raw.revision,folders:folders.map(([id,f])=>({id,name:f.name})),folderId:explicit?.[0]??null,noFolderAllowed:false,reason:"Automatic folder rules could not be evaluated"};
+  }
+  return {revision:raw.revision,folders:folders.map(([id,f])=>({id,name:f.name})),folderId:explicit?.[0]??automatic?.[0]??null,
+    noFolderAllowed:!automatic,...(automatic?{reason:"An automatic FolderView rule assigns this container; change that rule in Unraid to remove it from all folders."}:{})};
+}
+
 export async function handleTemplateEditor(input,profile,newClient,invoke=runHostEditor,stillAuthorized=()=>true){
   requestSchema(input);
   const call=payload=>invoke(profile,newClient,payload);
   if(input.action==="directories")return call(input);
+  if(input.action==="folder-load"||input.action==="folder-save"){
+    const loaded=await call({action:"folder-load",id:input.id});
+    if(!loaded?.ok)return loaded;
+    const current=folderModel(loaded.result);
+    if(input.action==="folder-load")return {ok:true,result:current};
+    if(current.revision!==input.revision)return {ok:false,error:"Folder membership changed; reload"};
+    if(input.folderId===null&&!current.noFolderAllowed)return {ok:false,error:current.reason};
+    if(input.folderId!==null&&!current.folders.some(f=>f.id===input.folderId))throw Error("Folder no longer exists");
+    if(!await stillAuthorized())throw Error("Folder authorization changed");
+    const saved=await call(input);
+    if(!saved?.ok)return saved;
+    return {ok:true,result:{...folderModel(saved.result),folderMetadata:saved.result.folders}};
+  }
   const loaded=await call({action:"load",id:input.id});
   if(!loaded?.ok)return {ok:false,error:loaded?.error??"Editor unavailable"};
   const current=model(loaded.result);

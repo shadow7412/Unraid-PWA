@@ -1,4 +1,4 @@
-import copy, pathlib, tempfile, unittest, importlib.util, sys
+import copy, json, pathlib, tempfile, unittest, importlib.util, sys
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location("template_host",pathlib.Path(__file__).with_name("template-host.py"))
 mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
@@ -104,4 +104,33 @@ class TemplateHostTests(unittest.TestCase):
         self.assertEqual(mod.directory_suggestions(self.engine,OLD,str(storage)+"/",self.root),[str(storage/"alpha")])
         with self.assertRaisesRegex(mod.Reject,"outside"):mod.directory_suggestions(self.engine,OLD,str(storage/"bad")+"/",self.root)
         with self.assertRaisesRegex(mod.Reject,"Invalid"):mod.directory_suggestions(self.engine,OLD,str(storage)+"/../",self.root)
+    def test_folder_moves_only_membership_preserves_unknown_settings_and_runtime(self):
+        folder=self.root/"docker.json"
+        fixture={"media":{"name":"Media","containers":["other","example","/example"],"regex":"^media-","settings":{"unknown":True}},
+                 "services":{"name":"Services","containers":["first","last"],"custom":"preserve"},"other":42}
+        folder.write_text(json.dumps(fixture));original=self.engine.inspect(OLD)
+        current=mod.folder_data(self.engine,OLD,folder)[2]
+        out=mod.folder_save(self.engine,{"id":OLD,"revision":current["revision"],"folderId":"services"},folder,self.root)
+        expected=copy.deepcopy(fixture);expected["media"]["containers"]=["other"];expected["services"]["containers"].append("example")
+        self.assertEqual(json.loads(folder.read_bytes()),expected)
+        self.assertEqual(self.engine.inspect(OLD),original);self.assertEqual(self.engine.events,[]);self.assertEqual(self.path.read_bytes(),XML)
+        with self.assertRaisesRegex(mod.Reject,"changed"):mod.folder_save(self.engine,{"id":OLD,"revision":current["revision"],"folderId":None},folder,self.root)
+        out=mod.folder_save(self.engine,{"id":OLD,"revision":out["revision"],"folderId":None},folder,self.root)
+        expected["services"]["containers"].remove("example")
+        self.assertEqual(json.loads(folder.read_bytes()),expected)
+        self.assertEqual(self.engine.events,[])
+
+    def test_folder_refuses_compose_missing_target_and_symlink_without_write(self):
+        folder=self.root/"docker.json"
+        raw=b'{"group":{"name":"Group","containers":["other"]}}'
+        folder.write_bytes(raw)
+        current=mod.folder_data(self.engine,OLD,folder)[2]
+        with self.assertRaisesRegex(mod.Reject,"exists"):mod.folder_save(self.engine,{"id":OLD,"revision":current["revision"],"folderId":"bad"},folder,self.root)
+        self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]="stack"
+        with self.assertRaisesRegex(mod.Reject,"Compose"):mod.folder_save(self.engine,{"id":OLD,"revision":current["revision"],"folderId":"group"},folder,self.root)
+        self.assertEqual(folder.read_bytes(),raw);self.assertEqual(self.engine.events,[])
+        del self.engine.items[OLD]["Config"]["Labels"]["com.docker.compose.project"]
+        folder.unlink();folder.symlink_to(self.path)
+        with self.assertRaisesRegex(mod.Reject,"regular"):mod.folder_data(self.engine,OLD,folder)
+
 if __name__=="__main__":unittest.main()
