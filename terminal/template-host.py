@@ -36,6 +36,11 @@ class Engine:
         # Only immutable running IDs; if a container disappears during inspect,
         # the transaction must retry safely instead of inventing an empty inventory.
         return [self.inspect(i) for i in ids]
+    def folder_labels(self):
+        # One read-only Engine list, only these two known labels and immutable IDs.
+        # JSON encoding avoids parsing comma-separated arbitrary label values.
+        output=cli("ps","-a","--no-trunc","--format",'[{{json .ID}},{{json (.Label "folder.view")}},{{json (.Label "com.docker.compose.project")}}]')
+        return [json.loads(line) for line in output.splitlines()]
     def stop(self,id):cli("stop",id)
     def rename(self,id,name):cli("rename",id,name)
     def start(self,id):cli("start",id)
@@ -385,14 +390,50 @@ def folder_data(engine,id,path):
     token=digest(canonical([id,name,labels.get("folder.view"),digest(data)]))
     return data,raw,{"revision":token,"name":name,"label":labels.get("folder.view"),"folders":groups}
 
+def new_folder(name,container):
+    # Native FolderView Folder.page + scripts/folder.js form defaults; a
+    # neutral border color stands in for the native page's current theme color.
+    # No inherited regex, actions, icons or membership from existing folders.
+    return {"name":name,"icon":"","settings":{
+        "preview":1,"preview_hover":False,"preview_update":True,"preview_text_width":"",
+        "preview_grayscale":False,"preview_webui":True,"preview_logs":True,"preview_console":True,
+        "preview_vertical_bars":False,"context":1,"context_trigger":0,"context_graph":1,
+        "context_graph_time":60,"preview_border":True,"preview_border_color":"#808080",
+        "update_column":False,"default_action":False,"expand_tab":False,
+        "override_default_actions":False,"expand_dashboard":False},
+        "regex":"","containers":[container],"actions":[]}
+
+def folder_name(value):
+    check(isinstance(value,str),"Invalid folder name")
+    name=value.strip()
+    # Native plugin interpolates names into HTML text. Refuse markup and
+    # control characters rather than introduce stored HTML through this API.
+    check(bool(name) and not re.search(r"[<>\x00-\x1f\x7f-\x9f]",name),"Enter a folder name without HTML or control characters")
+    return name
+
+def ensure_new_folder_name(engine,id,raw,name):
+    key=name.casefold()
+    check(not any(isinstance(v,dict) and isinstance(v.get("name"),str) and v["name"].strip().casefold()==key
+                  for v in raw.values()),"A folder with this name already exists")
+    for other_id,automatic,compose in engine.folder_labels():
+        check(not compose or compose.strip().casefold()!=key,"A Compose project uses this name")
+        check(other_id==id or not automatic or automatic.strip().casefold()!=key,"Another container has an automatic FolderView label with this name")
+
 def folder_save(engine,request,path,lock_root=pathlib.Path("/tmp")):
     with (lock_root/"unraid-pwa-folder-view.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         data,raw,current=folder_data(engine,request["id"],path)
         check(current["revision"]==request.get("revision"),"Folder membership changed; reopen or reload")
-        target=request.get("folderId")
-        check(target is None or target in current["folders"],"Folder no longer exists")
+        creating=request.get("action")=="folder-create"
         name=current["name"]
+        if creating:
+            new_name=folder_name(request.get("name"))
+            ensure_new_folder_name(engine,request["id"],raw,new_name)
+            target=uuid.uuid4().hex
+            while target in raw:target=uuid.uuid4().hex
+        else:
+            target=request.get("folderId")
+            check(target is None or target in current["folders"],"Folder no longer exists")
         for key in current["folders"]:
             members=raw[key]["containers"]
             if key==target:
@@ -405,6 +446,7 @@ def folder_save(engine,request,path,lock_root=pathlib.Path("/tmp")):
                 if not found:updated.append(name)
             else:updated=[member for member in members if member not in (name,"/"+name)]
             raw[key]["containers"]=updated
+        if creating:raw[target]=new_folder(new_name,name)
         updated=json.dumps(raw,ensure_ascii=False,separators=(",",":")).encode()
         # Recheck target identity and raw CAS immediately before replacing.
         check(folder_data(engine,request["id"],path)[2]["revision"]==current["revision"],"Folder membership changed; reload")
@@ -416,7 +458,7 @@ def handle(request,engine=None,root=ROOT):
     engine=engine or Engine()
     action=request.get("action")
     if action=="folder-load":return folder_data(engine,request["id"],FOLDER_FILE)[2]
-    if action=="folder-save":return folder_save(engine,request,FOLDER_FILE)
+    if action in ("folder-save","folder-create"):return folder_save(engine,request,FOLDER_FILE)
     if action=="load":return load(engine,request["id"],root)
     if action=="directories":return directory_suggestions(engine,request["id"],request["value"],root)
     if action=="save":return save(engine,request,root)

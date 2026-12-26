@@ -17,6 +17,17 @@ class DockerIntegration(unittest.TestCase):
             old_id=docker("run","-d","--name",name,"--hostname",name,"-p",f"127.0.0.1:{old_port}:8080/tcp",
                 "-v",str(mount)+":/config:ro","-e","EDITOR_FIXTURE=unchanged","-l","net.unraid.docker.managed=dockerman",image,"sleep","300")
             engine=host.Engine();old=engine.inspect(old_id)
+            # Validate targeted Engine label enumeration and actual native
+            # folder creation in the disposable daemon, without recreation.
+            self.assertTrue(any(row[0]==old_id for row in engine.folder_labels()))
+            folder=root/"docker.json";folder.write_bytes(b"{}")
+            before_folder=host.folder_data(engine,old_id,folder)[2]
+            created=host.folder_save(engine,{"action":"folder-create","id":old_id,
+               "revision":before_folder["revision"],"name":"Folder "+token},folder,root)
+            self.assertEqual(len(created["folders"]),1)
+            self.assertEqual(next(iter(created["folders"].values()))["containers"],[name])
+            self.assertEqual(engine.inspect(old_id)["Id"],old_id)
+            self.assertTrue(engine.inspect(old_id)["State"]["Running"])
             xml=(f'<Container><Name>{name}</Name><Repository>{image}</Repository><Network>bridge</Network>'
                  f'<Config Name="Port" Target="8080" Type="Port" Mode="tcp">{old_port}</Config>'
                  f'<Config Name="Path" Target="/config" Type="Path" Mode="ro">{mount}</Config></Container>').encode()

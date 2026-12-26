@@ -112,9 +112,9 @@ export async function ownerFolderMembership(server:StoredServer,cookie:string|un
     const {folderMetadata,...result}=raw.result??{};
     const action=(input as {action?:unknown})?.action;
     if(!Array.isArray(result.folders)||typeof result.revision!=="string"||
-      (action==="folder-save"&&(!folderMetadata||typeof folderMetadata!=="object"||Array.isArray(folderMetadata))))
+      (["folder-save","folder-create"].includes(String(action))&&(!folderMetadata||typeof folderMetadata!=="object"||Array.isArray(folderMetadata))))
       return {status:502,body:{ok:false,error:"Invalid folder response"}};
-    if(action==="folder-save"){
+    if(action==="folder-save"||action==="folder-create"){
       // Update only known, previously authorized entries for this exact
       // profile; a pending guest/failed read must not acquire owner metadata.
       const key=cacheKey(server,cookie,base),profile=profileKey(server),now=Date.now();
