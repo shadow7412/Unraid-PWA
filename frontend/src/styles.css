@@ -1674,3 +1674,8 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 button.danger-button { background:#a82b39; border-color:#da6973; color:#fff; }
 button.danger-button:hover:not(:disabled) { background:#c03b49; }
 .confirm-dialog--destructive h3,.confirm-dialog--destructive p { overflow-wrap:anywhere; }
+.docker-folder-actions { justify-content:space-between; align-items:flex-start; gap:.5rem; flex-wrap:wrap; }
+.docker-folder-actions > .danger-button { margin-left:auto; }
+.docker-folder-selector { display:grid; gap:.25rem; flex:1; min-width:0; }
+.docker-folder-selector label { display:flex; align-items:center; gap:.5rem; }
+.docker-folder-selector select { min-width:0; max-width:100%; }

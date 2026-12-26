@@ -91,3 +91,31 @@ test("fixed SSH command receives typed JSON on stdin; user strings are never she
   assert.equal(reply.ok,true);assert.deepEqual(inputLog,[input]);
   assert.match(commandLog[0],/^python3 -c /);assert.ok(!commandLog[0].includes(input.value));assert.ok(!commandLog[0].includes(id));
 });
+
+test("folder membership projects only named folders, explicit precedence, guarded no-folder and stale writes",async()=>{
+  const folders={first:{name:"Auto",regex:"^example$",containers:[],icon:""},second:{name:"Manual",regex:"",containers:["example"],icon:""}};
+  let current={revision:rev,name:"example",label:null,folders};
+  const calls=[];
+  const host=async(_p,_c,request)=>{
+    calls.push(request);
+    if(request.action==="folder-load")return {ok:true,result:current};
+    assert.equal(request.action,"folder-save");
+    current={...current,revision:"c".repeat(64),folders:{first:{...folders.first,containers:["example"]},second:{...folders.second,containers:[]}}};
+    return {ok:true,result:current};
+  };
+  const call=input=>handleTemplateEditor({id,...input},{},()=>{},host);
+  const view=await call({action:"folder-load"});
+  assert.equal(view.result.folderId,"second");assert.equal(view.result.noFolderAllowed,false);
+  assert.deepEqual(view.result.folders,[{id:"first",name:"Auto"},{id:"second",name:"Manual"}]);
+  assert.ok(!JSON.stringify(view).includes("containers"));
+  const denied=await call({action:"folder-save",revision:rev,folderId:null});
+  assert.equal(denied.ok,false);assert.match(denied.error,/automatic/);
+  assert.equal(calls.filter(c=>c.action==="folder-save").length,0);
+  assert.equal((await call({action:"folder-save",revision:"d".repeat(64),folderId:"first"})).ok,false);
+  await assert.rejects(()=>handleTemplateEditor({id,action:"folder-save",revision:rev,folderId:"first"},{},()=>{},host,()=>false),/authorization changed/);
+  const saved=await call({action:"folder-save",revision:rev,folderId:"first"});
+  assert.equal(saved.result.folderId,"first");
+  assert.deepEqual(saved.result.folderMetadata,current.folders);
+  assert.equal(calls.filter(c=>c.action==="folder-save").length,1);
+  assert.throws(()=>requestSchema({id,action:"folder-save",revision:rev,folderId:"first",path:"/etc/passwd"}));
+});

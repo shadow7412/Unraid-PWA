@@ -79,7 +79,7 @@ export function readOwnerFolderView(server:StoredServer,cookie:string|undefined,
     entry.attempted=now;
     const pending=fetchOwnerFolderView(server,cookie,env,fetcher);
     entry.pending=pending;
-    void pending.then(value=>{entry.value=value;}).finally(()=>{if(entry.pending===pending)entry.pending=null;notifyTelemetryChange(server.id);});
+    void pending.then(value=>{if(entry.pending===pending)entry.value=value;}).finally(()=>{if(entry.pending===pending)entry.pending=null;notifyTelemetryChange(server.id);});
   }
   return {value:entry.value,refreshing:entry.pending!==null,key};
 }
@@ -92,4 +92,41 @@ export function cachedOwnerFolderView(server:StoredServer,key:string|undefined){
   if(!entry||entry.profile!==profileKey(server))return {value:null,refreshing:false};
   entry.used=Date.now();
   return {value:entry.value,refreshing:entry.pending!==null};
+}
+
+/** Narrow owner-authenticated operation, using the same fixed public origin
+ * and profile as the existing FolderView read. Never forward a redirect. */
+export async function ownerFolderMembership(server:StoredServer,cookie:string|undefined,input:unknown,
+  env:NodeJS.ProcessEnv=process.env,fetcher:typeof fetch=fetch):Promise<{status:number;body:unknown}> {
+  const base=origin(env);
+  if(!base||!cookie)return {status:403,body:{ok:false,error:"Folder membership unavailable"}};
+  const url=new URL("/terminal-api/docker-template",base);url.searchParams.set("server",server.id);
+  try{
+    const response=await fetcher(url,{method:"POST",redirect:"manual",signal:AbortSignal.timeout(35_000),
+      headers:{cookie,origin:base,"content-type":"application/json","x-terminal-template":"1"},body:JSON.stringify(input)});
+    if(response.status!==200&&response.status!==409){
+      await response.body?.cancel();return {status:403,body:{ok:false,error:"Folder membership unavailable"}};
+    }
+    const raw=await response.json();
+    if(raw?.ok!==true)return {status:409,body:{ok:false,error:typeof raw?.error==="string"?raw.error:"Folder membership unavailable"}};
+    const {folderMetadata,...result}=raw.result??{};
+    const action=(input as {action?:unknown})?.action;
+    if(!Array.isArray(result.folders)||typeof result.revision!=="string"||
+      (action==="folder-save"&&(!folderMetadata||typeof folderMetadata!=="object"||Array.isArray(folderMetadata))))
+      return {status:502,body:{ok:false,error:"Invalid folder response"}};
+    if(action==="folder-save"){
+      // Update only known, previously authorized entries for this exact
+      // profile; a pending guest/failed read must not acquire owner metadata.
+      const key=cacheKey(server,cookie,base),profile=profileKey(server),now=Date.now();
+      const current=entries.get(key)??{profile,value:null,pending:null,attempted:null,used:now};
+      entries.set(key,current);
+      for(const [entryKey,entry] of entries){
+        if(entry.profile!==profile||(entryKey!==key&&(!entry.value||now-entry.used>AUTH_CACHE_LIFETIME)))continue;
+        entry.value=folderMetadata;entry.pending=null;entry.attempted=now;
+        if(entryKey===key)entry.used=now;
+      }
+      notifyTelemetryChange(server.id);
+    }
+    return {status:200,body:{ok:true,result}};
+  }catch{return {status:502,body:{ok:false,error:"Folder membership unavailable; reload to check current state"}};}
 }

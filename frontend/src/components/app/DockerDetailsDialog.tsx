@@ -9,6 +9,7 @@ import { dockerUpdateLabel } from "./DockerUpdateStatus";
 import { ContainerLogs } from "./ContainerLogs";
 import { DirectTerminal } from "./DirectTerminal";
 import { UrlValue } from "./UrlValue";
+import {DockerFolderSelector} from "./DockerFolderSelector";
 import {DockerTemplateEditor} from "./DockerTemplateEditor";
 import {containerDigest} from "../../lib/directTerminal";
 import {templateRequest,type TemplateData} from "../../lib/dockerTemplate";
@@ -31,6 +32,7 @@ type DockerDetailsDialogProps = {
   onClose: () => void;
   onRequestAction: (action: DockerAction) => void;
   onTemplateSaved:()=>void;
+  onFolderSaved:()=>void;
 };
 
 export function DockerDetailsDialog({
@@ -42,7 +44,7 @@ export function DockerDetailsDialog({
   consoleVisible,
   logsEnabled,
   onClose,
-  onRequestAction,onTemplateSaved,
+  onRequestAction,onTemplateSaved,onFolderSaved,
 }: DockerDetailsDialogProps) {
   const [template,setTemplate]=useState<TemplateData|null>(null);
   const [editorOpen,setEditorOpen]=useState(false);
@@ -50,6 +52,7 @@ export function DockerDetailsDialog({
   const id=containerDigest(container.id),server=nativeServer?.id;
   const editorEnabled=!!id&&!!server&&nativeEditorEnabled&&canWriteControls;
   const editorIdentity=server+":"+id;
+  const folderEnabled=editorEnabled&&!container.composeProject;
   useEffect(()=>{
     setTemplate(null);setTemplateReason(null);setEditorOpen(false);
   },[editorIdentity]);
@@ -155,10 +158,12 @@ export function DockerDetailsDialog({
         {actions.length>0&&!canWriteControls && <small>Container controls unavailable.</small>}
         {editorEnabled&&template&&<div className="actions"><button type="button" disabled={actionBusy} onClick={()=>setEditorOpen(true)}><Pencil size={15}/>{template.action==="adopt"?"Adopt":"Edit"}</button></div>}
         {editorEnabled&&templateReason&&<small>{templateReason}</small>}
-        {(canDelete||pendingAction==="delete")&&<div className="docker-delete-action">
+        {(folderEnabled||canDelete||pendingAction==="delete")&&<div className="docker-delete-action docker-folder-actions">
+          {folderEnabled&&server&&id&&<DockerFolderSelector key={editorIdentity} server={server} id={id} disabled={actionBusy} onSaved={onFolderSaved}/>}
+          {(canDelete||pendingAction==="delete")&&
           <button className="danger-button" type="button" disabled={actionBusy||!canDelete} aria-busy={pendingAction==="delete"} onClick={onRequestDelete}>
             {pendingAction==="delete"&&<LoaderCircle size={16} className="docker-action-spinner" aria-hidden="true"/>}Delete
-          </button>
+          </button>}
         </div>}
         <ContainerLogs server={nativeServer} containerId={container.id} enabled={logsEnabled}/>
         {consoleVisible&&<DirectTerminal server={nativeServer} target={{type:"container",container}} enabled={nativeConsoleEnabled} />}
