@@ -21,6 +21,23 @@ describe("mappers", () => {
     assert.equal(result.summary.stopped, 1);
   });
 
+  it("maps Compose projects only from a nonempty actual label without exposing arbitrary labels", () => {
+    const result=mapDocker({docker:{containers:[
+      {id:"a",names:["/worker"],labels:{"com.docker.compose.project":"mail-stack","private.fixture":"do not expose"}},
+      {id:"b",names:["/mail-stack-guess"],labels:{"com.docker.compose.service":"proxy"}},
+      {id:"c",labels:{"com.docker.compose.project":""}},
+      {id:"d",labels:{"com.docker.compose.project":42}},
+      {id:"e",labels:{"com.docker.compose.project":null}},
+      {id:"f",labels:["mail-stack"]},
+      {id:"g",labels:{"com.docker.compose.project":"  "}},
+      {id:"h",labels:{"com.docker.compose.project":"mail_stack"}},
+      {id:"i"},
+    ]}});
+    assert.deepEqual(result.containers.map(c=>c.composeProject),["mail-stack",undefined,undefined,undefined,undefined,undefined,undefined,"mail_stack",undefined]);
+    assert.equal(JSON.stringify(result).includes("do not expose"),false);
+    assert.equal(result.organizer,null);
+  });
+
   it("preserves known and unknown autostart states", () => {
     const result = mapDocker({containers: [
       {id:"a",name:"A",autoStart:true}, {id:"b",name:"B",autoStart:false},

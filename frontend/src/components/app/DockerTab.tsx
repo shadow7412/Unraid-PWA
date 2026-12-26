@@ -1,7 +1,7 @@
 import { Activity, ChevronDown, ChevronRight, CircleX, Folder, Info, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { dockerIconProxyUrl } from "../../lib/ui";
-import { countDockerOrganizer, filterDockerOrganizer, findDockerFolder, folderContainers } from "../../lib/dockerOrganizer";
+import { countDockerOrganizer, dockerFolderKey, filterDockerOrganizer, findDockerFolder, folderContainers, projectDockerOrganizer } from "../../lib/dockerOrganizer";
 import type { DockerData, DockerOrganizerNode } from "../../types";
 import { FrostedCard } from "../FrostedCard";
 import { StatusPill } from "../StatusPill";
@@ -24,7 +24,8 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
   // Do not offer writes for stale data from another server or an older BFF.
   const folderWrites = Boolean(canWriteControls && activeServerId && docker?.serverId === activeServerId && !docker?.inventoryStale);
   const searching = dockerSearch.trim().length > 0;
-  const nodes = docker ? filterDockerOrganizer(docker, dockerSearch) : [];
+  const fullNodes = docker ? projectDockerOrganizer(docker) : [];
+  const nodes = docker ? filterDockerOrganizer(docker, dockerSearch, fullNodes) : [];
   const containers = new Map(docker?.containers.map((item) => [item.id, item]));
 
   function renderNodes(items: DockerOrganizerNode[]) {
@@ -37,16 +38,17 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
     }
     return groups.map(item => {
       if (item.type === "folder") {
-        const open = searching || expanded.has(item.id);
+        const key = dockerFolderKey(item);
+        const open = searching || expanded.has(key);
         const Chevron = open ? ChevronDown : ChevronRight;
         // Search filters display only; action preview and counts cover the whole folder.
-        const fullFolder = findDockerFolder(docker?.organizer ?? [], item.id) ?? item;
+        const fullFolder = findDockerFolder(fullNodes, item.id, item.source) ?? item;
         const descendants = docker ? folderContainers(fullFolder, docker) : [];
         const running = descendants.filter(container => container.status === "running").length;
         const stopped = descendants.filter(container => container.status === "stopped").length;
         const other = descendants.length - running - stopped;
         return (
-          <section className="docker-folder" key={item.id}>
+          <section className="docker-folder" key={key} data-folder-source={item.source??"organizer"}>
             <div className="docker-folder-header">
             <button
               className="docker-folder-toggle"
@@ -55,19 +57,20 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
               disabled={searching}
               onClick={() => setExpanded((current) => {
                 const next = new Set(current);
-                if (next.has(item.id)) next.delete(item.id);
-                else next.add(item.id);
+                if (next.has(key)) next.delete(key);
+                else next.add(key);
                 return next;
               })}
             >
               <Chevron size={18} aria-hidden="true" />
               {item.iconUrl ? <DockerLogo name={item.name} iconUrl={item.iconUrl} /> : <Folder size={18} aria-hidden="true" />}
               <span className="docker-folder-name">{item.name}</span>
+              {item.source==="compose"&&<small className="docker-folder-source">Compose</small>}
               <span className="docker-folder-count" title={`${stopped} stopped${other ? `, ${other} other` : ""}`}>
                 {running}/{descendants.length} running
               </span>
             </button>
-            {folderWrites && descendants.some(container => container.status !== "unknown") && (
+            {item.source!=="compose" && folderWrites && descendants.some(container => container.status !== "unknown") && (
               <button type="button" className="icon-button docker-folder-action" aria-label={`Actions for ${item.name}`}
                 title={`Start or stop containers in ${item.name}`}
                 onClick={() => setFolderPlan({ folder: fullFolder, containers: descendants, serverId: activeServerId! })}>

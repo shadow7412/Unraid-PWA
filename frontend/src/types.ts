@@ -166,7 +166,7 @@ export type ArrayData = {
 };
 
 export type DockerOrganizerNode =
-  | { type: "folder"; id: string; name: string; iconUrl?: string; children: DockerOrganizerNode[] }
+  | { type: "folder"; id: string; name: string; iconUrl?: string; source?: "compose"; children: DockerOrganizerNode[] }
   | { type: "container"; containerId: string };
 
 export type DockerData = {
@@ -188,6 +188,7 @@ export type DockerData = {
     autoStart: boolean | null;
     stateLabel: string;
     status: "running" | "stopped" | "unknown";
+    composeProject?: string;
     updateStatus?: "UP_TO_DATE" | "UPDATE_AVAILABLE" | "REBUILD_READY";
   }>;
 };
