@@ -4,6 +4,7 @@ import http from "node:http";
 import {mkdtempSync,existsSync,readFileSync,rmSync} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {PAGE_PATHS} from "../src/lib/pageRoutes";
 
 const revisionA="a".repeat(40);
 const revisionB="b".repeat(40);
@@ -51,7 +52,7 @@ async function originFixture(context:BrowserContext){
     if(p.startsWith("/api/")||p.startsWith("/terminal-api/")){
       send("application/json",JSON.stringify(payloads[p]??{}));return;
     }
-    if(p==="/"||p==="/container-tool"){
+    if(Object.values(PAGE_PATHS).includes(p)||p==="/container-tool"){
       reads++; // Workbox forwards navigations with Sec-Fetch-Dest: empty; precache uses /index.html.
       send("text/html",readFileSync(path.join(selected,"index.html")));return;
     }
@@ -146,7 +147,7 @@ test("a connected terminal in another tab survives activation, and its own reloa
     await initial(page,f.origin);
     const second=await context.newPage();
     await initial(second,f.origin);
-    await second.getByRole("button",{name:"Terminal",exact:true}).click();
+    await second.getByRole("link",{name:"Terminal",exact:true}).click();
     const terminal=second.getByLabel("Interactive terminal");
     await expect(terminal).toBeVisible();
     await expect.poll(f.terminalOpens).toBe(1);
@@ -165,7 +166,7 @@ test("a connected terminal in another tab survives activation, and its own reloa
     await second.keyboard.type("still here");
     await expect.poll(()=>f.inputs.join("")).toContain("still here");
     expect(f.reads()).toBe(3);
-    await second.getByRole("button",{name:"Dash",exact:true}).click();
+    await second.getByRole("link",{name:"Dash",exact:true}).click();
     await expect(update(second)).toBeVisible();
     await installed(second,revisionA);
     await update(second).click();
@@ -178,7 +179,7 @@ test("an inline terminal blocks applying a waiting worker, without losing its ac
   const f=await originFixture(context);
   try{
     await initial(page,f.origin);
-    await page.getByRole("button",{name:"Docker",exact:true}).click();
+    await page.getByRole("link",{name:"Docker",exact:true}).click();
     await page.getByRole("button",{name:"Open info for Fixture container"}).click();
     await page.getByRole("link",{name:"sh",exact:true}).click();
     const terminal=page.getByLabel("Interactive terminal");
@@ -196,6 +197,8 @@ test("an inline terminal blocks applying a waiting worker, without losing its ac
     await update(page).click();
     await expect.poll(f.reads).toBe(2);
     await installed(page,revisionB);
+    await expect(page).toHaveURL(/\/docker$/);
+    await expect(page.getByRole("link",{name:"Docker",exact:true})).toHaveAttribute("aria-current","page");
   }finally{await f.close();}
 });
 

@@ -46,7 +46,7 @@ export default function App() {
     let timer:number;let controller:AbortController|null=null;let stopped=false;
     if(!activeServer||!app.setupDone){setTerminalAccess(null);return;}
     const server=activeServer;
-    const markUnverified=()=>setTerminalAccess(old=>old?.serverId===server.id&&old.baseUrl===server.baseUrl?{...old,verified:false}:old);
+    const markUnverified=()=>setTerminalAccess(old=>old?.serverId===server.id&&old.baseUrl===server.baseUrl?{...old,verified:false}:{serverId:server.id,baseUrl:server.baseUrl,access:{host:false,container:false},verified:false});
     if(app.offline){markUnverified();return;}
     async function refresh(){
       if(stopped||controller)return;
@@ -66,11 +66,6 @@ export default function App() {
     void refresh();
     return()=>{stopped=true;controller?.abort();window.clearTimeout(timer);document.removeEventListener("visibilitychange",visible);};
   },[activeServer?.id,activeServer?.baseUrl,app.setupDone,app.offline,terminalRefresh,app.settingsOpen]);
-  useEffect(()=>{
-    // Only a definitive response (or a switch away from the previous profile)
-    // removes a previously available terminal, not a failed status request.
-    if(app.tab==="terminal"&&!hostTerminalVisible)app.setTab("overview");
-  },[app.tab,hostTerminalVisible]);
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
@@ -203,6 +198,13 @@ export default function App() {
 
         {app.setupDone && app.tab === "shares" && app.sharesData && <SharesTab shares={app.sharesData.shares} />}
 
+        {app.setupDone&&!showSetupForm&&app.tab==="terminal"&&!terminalMode&&(
+          <FrostedCard>
+            <SectionHeader title={terminalVerified||app.offline||terminalConfig?"Terminal unavailable":"Checking terminal access"}/>
+            <p role="status">{terminalVerified?"Host terminal is not configured or allowed for this server.":app.offline?"Terminal requires an online connection.":terminalConfig?"Could not verify terminal access. Retrying automatically.":"Waiting for terminal authorization."}</p>
+            {!app.offline&&!terminalVerified&&<button type="button" onClick={()=>setTerminalRefresh(value=>value+1)}>Retry</button>}
+          </FrostedCard>
+        )}
         {terminalMode && (
           <DirectTerminal key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
             enabled={app.configurationKnown && terminalVerified && app.canWriteControls && !app.addServerOpen}/>

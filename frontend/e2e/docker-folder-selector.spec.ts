@@ -53,7 +53,7 @@ async function setup(page:Page,options:{compose?:boolean;write?:boolean;availabl
   await page.route("**/terminal-api/status?*",route=>route.fulfill({json:{host:true,container:true}}));
   await page.route("**/terminal-api/docker-template?*",route=>route.fulfill({status:404,json:{ok:false,error:"Editor unavailable"}}));
   await page.goto("/");
-  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("link",{name:"Docker",exact:true}).click();
   if(options.compose) await page.getByRole("textbox",{name:"Search containers or folders"}).fill("Example Media");
   await page.getByRole("button",{name:"Open info for Example Media"}).click();
   return {saves,loads:()=>loads,refreshes:()=>refreshes,conflict:()=>{conflict=true;},block:()=>{let release!:()=>void;gate=new Promise<void>(resolve=>{release=resolve;});return release;}};

@@ -52,8 +52,8 @@ test("configured shell first, independent identity/totals paint, no inactive-vie
   }});
   await page.goto("/");
   await expect(page.getByRole("heading",{name:"Fixture host"})).toBeVisible({timeout:1500});
-  await expect(page.getByRole("button",{name:"Docker",exact:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:"Terminal",exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Docker",exact:true})).toBeVisible();
+  await expect(page.getByRole("link",{name:"Terminal",exact:true})).toBeVisible();
   await expect(page.locator(".header-status")).toContainText("connecting");
   await expect(page.getByRole("heading",{name:"Processor"})).toBeVisible();
   await expect(page.getByText("0%",{exact:true})).toHaveCount(0);
@@ -76,7 +76,7 @@ test("configured shell first, independent identity/totals paint, no inactive-vie
   await page.getByText("Logical CPUs (8)",{exact:true}).click();
   await expect(page.getByText("CPU 0 · 22%")).toBeVisible({timeout:1500});
   expect(calls.some(x=>x.includes("cores=1"))).toBe(true);
-  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("link",{name:"Docker",exact:true}).click();
   await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
   expect(calls).toContain("/api/docker");
   expect(calls.some(x=>x==="/api/array"||x==="/api/vms"||x==="/api/shares")).toBe(false);
@@ -98,9 +98,9 @@ test("cached dashboard paints on return, labels stale values and disables notifi
   const archive=page.getByRole("button",{name:"Archive notification Fixture notification"});
   await expect(archive).toBeDisabled();
   await expect(page.locator(".dashboard-card-age[data-state=aged] time").first()).toHaveAttribute("datetime",new Date(sampledAt).toISOString());
-  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("link",{name:"Docker",exact:true}).click();
   await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
-  await page.getByRole("button",{name:"Dash",exact:true}).click();
+  await page.getByRole("link",{name:"Dash",exact:true}).click();
   await expect(page.getByText("31%",{exact:true})).toBeVisible({timeout:1500});
   await expect(archive).toBeDisabled();
   mode="ready";
@@ -124,7 +124,7 @@ test("native outage keeps configured shell, never invents data, and capability t
   await expect(page.locator(".header-status")).toContainText("API unavailable");
   await expect(page.getByRole("heading",{name:"Processor"})).toBeVisible();
   await expect(page.getByText("0%",{exact:true})).toHaveCount(0);
-  const nav=page.getByRole("button",{name:"Terminal",exact:true});
+  const nav=page.getByRole("link",{name:"Terminal",exact:true});
   await expect(nav).toBeEnabled();
   expect(calls.some(x=>x.includes("part=details")||x==="/api/docker"||x==="/api/array")).toBe(false);
   terminal="fail";
@@ -362,7 +362,7 @@ test("WebSocket telemetry paints server pushes without browser data polling; cha
   current!.send(JSON.stringify({type:"delta",serverId:server.id,view:"overview",patch:[{path:["overview","cpuPercent"],value:42},{path:["sections","totals","updatedAt"],value:Date.now()}]}));
   await expect(page.getByText("42%",{exact:true})).toBeVisible();
   expect(calls.some(x=>x.startsWith("/api/overview"))).toBe(false);
-  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("link",{name:"Docker",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Socket fixture"})).toBeVisible();
   await expect.poll(()=>closed).toBeGreaterThanOrEqual(1);
   expect(requested).toEqual(["overview","docker"]);

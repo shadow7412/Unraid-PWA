@@ -111,7 +111,7 @@ test("desktop dashboard uses available columns, top navigation, 5px cards and ce
   await assertProcessorExpansion(page);
   await centeredCog(page);
   if(process.env.DESKTOP_FIXTURE_SCREENSHOT) await page.screenshot({path:process.env.DESKTOP_FIXTURE_SCREENSHOT,fullPage:true});
-  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await page.getByRole("link",{name:"Docker",exact:true}).click();
   await page.getByRole("button",{name:"Service group 1/1 running",exact:true}).click();
   const card=page.locator(".docker-container-card").first();
   await expect(card).toContainText("A very long descriptive container name");
@@ -149,7 +149,7 @@ test("native telemetry cards, collapsed cores and ordered lazy storage inventory
   await page.getByText("Logical CPUs (8)",{exact:true}).click();
   await expect(page.getByText("CPU 0 · 22%")).toBeVisible();
   expect(calls).toEqual([]);
-  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await page.getByRole("link",{name:"Storage",exact:true}).click();
   const sections=page.locator("details.storage-section");
   await expect(sections).toHaveCount(3);
   expect(await sections.locator(":scope > summary strong").allTextContents()).toEqual(["Array","Cache","Unassigned"]);
@@ -187,7 +187,7 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
       {serial:"SERIAL-B",path:"/dev/sdb",model:"Fixture B",health:"PASSED",temperature:37,size:"4 TB"},
     ]}});
   });
-  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await page.getByRole("link",{name:"Storage",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Array disks",exact:true})).toBeVisible();
   expect(calls).toBe(0);
   const parity=page.getByRole("heading",{name:"Parity disks",exact:true});
@@ -226,8 +226,8 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
   if(process.env.STORAGE_MOBILE_SCREENSHOT)await page.screenshot({path:process.env.STORAGE_MOBILE_SCREENSHOT,fullPage:true});
   variant=0;
-  await page.getByRole("button",{name:"Dash",exact:true}).click();
-  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await page.getByRole("link",{name:"Dash",exact:true}).click();
+  await page.getByRole("link",{name:"Storage",exact:true}).click();
   await expect(bays.first()).toContainText("Fixture A");
   await expect(bays.last()).toContainText("Fixture B"); // shared mapping remained
   expect(shared.layout.bays.length).toBe(2);
@@ -262,7 +262,7 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
     await guest.route("**/api/array/bays/access",route=>route.fulfill({json:{canEdit:false}}));
     await guest.route("**/api/array/bays",route=>route.fulfill({json:shared}));
     await guest.route("**/api/array/physical",route=>route.fulfill({json:{serverId:"fixture",updatedAt:Date.now(),devices:[]}}));
-    await guest.getByRole("button",{name:"Storage",exact:true}).click();
+    await guest.getByRole("link",{name:"Storage",exact:true}).click();
     await expect(guest.locator(".bay-map-scroll .physical-bay").first()).toContainText("SERIAL-C");
     await expect(guest.getByRole("button",{name:"Edit physical bays"})).toBeDisabled();
     await expect(guest.getByText("Owner access required to edit bays.")).toBeVisible();
@@ -285,7 +285,7 @@ test("Storage exposes only the applicable array action, with explicit safe confi
     state=action==="start"?"STARTED":"STOPPED";
     return route.fulfill({json:{ok:true}});
   });
-  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await page.getByRole("link",{name:"Storage",exact:true}).click();
   const start=page.getByRole("button",{name:"Start array",exact:true}),stop=page.getByRole("button",{name:"Stop array",exact:true});
   await expect(start).toBeEnabled();await expect(stop).toHaveCount(0);
   await start.click();

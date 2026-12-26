@@ -731,7 +731,7 @@ button:disabled {
   box-shadow: 0 12px 28px #33415524;
 }
 
-.app.theme-light .tabbar button.active {
+.app.theme-light .tabbar a.active {
   background: linear-gradient(180deg, #ffffffd2, #ffffffaa);
 }
 
@@ -744,8 +744,13 @@ button:disabled {
   background: #ffffffb3;
 }
 
-.tabbar button {
+.tabbar a {
   background: transparent;
+  color: white;
+  cursor: pointer;
+  font-weight: 600;
+  letter-spacing: .01em;
+  text-decoration: none;
   border-radius: 999px;
   padding: 0.44rem 0.7rem;
   font-size: 0.8rem;
@@ -757,9 +762,10 @@ button:disabled {
   min-width: 66px;
 }
 
-.tabbar button.active {
+.tabbar a.active {
   background: linear-gradient(180deg, #ffffff35, #ffffff25);
 }
+.tabbar a[aria-disabled="true"] { opacity:.5; cursor:not-allowed; }
 
 .tab-icon {
   width: 1.28rem;
@@ -1138,7 +1144,7 @@ button.dialog-close-icon:hover {
     gap: 0.22rem;
   }
 
-  .tabbar button {
+  .tabbar a {
     flex: 1;
     text-align: center;
     padding-inline: 0.15rem;
@@ -1271,7 +1277,7 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .native-terminal-button svg { flex-shrink: 0; }
 .docker-dialog .native-terminal-handoff { border-top: 1px solid #ffffff26; padding-top: 0.75rem; }
 .tabbar { max-width: calc(100vw - 1.1rem); }
-.tabbar button { min-width: 0; flex: 1; }
+.tabbar a { min-width: 0; flex: 1; }
 @media (max-width: 420px) {
   .tabbar .tab-label { font-size: 0.62rem; }
 }
@@ -1460,7 +1466,7 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
     border: 0;
     box-shadow: none;
   }
-  .desktop-ribbon .tabbar button {
+  .desktop-ribbon .tabbar a {
     flex: 0 1 auto;
     flex-direction: row;
     align-items: center;
