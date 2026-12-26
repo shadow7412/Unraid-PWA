@@ -24,7 +24,7 @@ const numeric = (v:unknown):v is number => typeof v==="number"&&Number.isFinite(
 const present = (v:unknown):v is string => typeof v==="string"&&v.trim()!==""&&v!=="-"&&v!=="Unknown CPU";
 const shown = (v:unknown,unit=""):string => numeric(v)||present(v)?String(v)+unit:"—";
 
-const SECTION_LABELS:Record<string,string>={identity:"Identity",totals:"Totals",storage:"Storage",hardware:"Hardware",cores:"Logical CPUs",network:"Access URLs",notifications:"Notifications",power:"UPS",docker:"Containers",vms:"VMs",users:"Users",case:"Case",locations:"Disk locations"};
+const SECTION_LABELS:Record<string,string>={identity:"Identity",totals:"Totals",storage:"Storage",hardware:"Hardware",cores:"Logical CPUs",network:"Access URLs",notifications:"Notifications",power:"UPS",docker:"Containers",vms:"VMs",users:"Users",case:"Case",locations:"Disk locations",board:"Board",interfaces:"Interfaces",gpu:"GPU",package:"CPU package"};
 
 function ageLabel(seconds: number): string {
   if(seconds < 60) return `${seconds}s`;
@@ -88,17 +88,19 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
   const sections=overview.sections;
   const known=(key:string)=>!sections||sections[key]?.updatedAt!=null;
   const value=(key:string,v:unknown)=>known(key)?v:null;
+  const detailKey=(key:string)=>sections?.[key]?key:"hardware";
+  const detailKnown=(key:string)=>known(detailKey(key));
   const [now,setNow]=useState(Date.now);
   useEffect(()=>{
     const timer=window.setInterval(()=>setNow(Date.now()),1000);
     return ()=>window.clearInterval(timer);
   },[]);
-  const header=(title:string,keys:string[],right?:ReactNode)=><DashboardHeader title={title} keys={keys} sections={sections} now={now} right={right}/>;
+  const header=(title:string,keys:string[],right?:ReactNode)=><DashboardHeader title={title} keys={[...new Set(keys)]} sections={sections} now={now} right={right}/>;
   const native=overview.dashboard;
-  const interfaces=known("hardware")&&Array.isArray(native?.interfaces)?native.interfaces:null;
+  const interfaces=detailKnown("interfaces")&&Array.isArray(native?.interfaces)?native.interfaces:null;
   const primary=interfaces?.filter(row=>row.primary||!row.virtual)??[];
   const secondary=interfaces?.filter(row=>!row.primary&&row.virtual)??[];
-  const cpu=known("hardware")?native?.cpu:undefined;
+  const cpu=(known("hardware")||detailKnown("board")||detailKnown("package"))?native?.cpu:undefined;
   const loads=known("cores")&&Array.isArray(native?.cpu?.logicalLoads)?native.cpu.logicalLoads:[];
   const upsDevices=known("power")&&Array.isArray(overview.ups?.devices)?overview.ups.devices:[];
   const notificationsAvailable=known("notifications")&&overview.availability?.notifications!==false;
@@ -113,15 +115,15 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
   const parityCheck=known("storage")?overview.lastParityCheck:undefined;
   const parityStatus=typeof parity?.status==="string"?parity.status:"";
   const accessUrls=known("network")&&Array.isArray(overview.accessUrls)?overview.accessUrls:[];
-  const gpu=known("hardware")&&Array.isArray(native?.gpu)?native.gpu:null;
+  const gpu=detailKnown("gpu")&&Array.isArray(native?.gpu)?native.gpu:null;
   const locations=Array.isArray(native?.diskLocations)?native.diskLocations:null;
   // Section controls remain independently safe even while other data is loading.
   const canArchive=canWriteControls&&(!sections||sections.notifications?.state==="ready")&&notificationsAvailable;
   const cards=[
     <FrostedCard key="server" className="dashboard-server">
-      {header("Server",["identity","hardware","storage"])}
+      {header("Server",["identity","hardware","storage",detailKey("case")])}
       <div className="dashboard-server-identity">
-        {(known("hardware")||known("case"))&&native?.caseImage?<img className="dashboard-server-image" src={native.caseImage} alt="Configured server case" />:<Server className="dashboard-server-generic" size={64} aria-hidden="true"/>}
+        {detailKnown("case")&&native?.caseImage?<img className="dashboard-server-image" src={native.caseImage} alt="Configured server case" />:<Server className="dashboard-server-generic" size={64} aria-hidden="true"/>}
         <div><strong>{(known("identity")&&present(overview.serverName)?overview.serverName:undefined)||(known("hardware")&&present(overview.hostname)?overview.hostname:undefined)||"Unraid"}</strong>{known("hardware")&&present(overview.hostname)&&overview.hostname!==overview.serverName&&<small>{overview.hostname}</small>}<small>{formatUnraidLine(known("hardware")?overview.osDistro??"":"",known("identity")?overview.licenseType??"":"",known("identity")?overview.unraidVersion??"":"")}</small></div>
       </div>
       <IconRow label="Uptime" value={shown(value("hardware",overview.uptime))} icon={Activity}/>
@@ -132,22 +134,22 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
     </FrostedCard>,
 
     <FrostedCard key="motherboard">
-      {header("Motherboard",["hardware"])}
+      {header("Motherboard",["hardware",detailKey("board")])}
       <IconRow label="Model" value={shown(value("hardware",overview.motherboard))} icon={CircuitBoard}/>
-      {known("hardware")&&native?.board?.version&&<IconRow label="Revision" value={native.board.version}/>}
-      {known("hardware")&&native?.system?.manufacturer&&<IconRow label="System" value={describe(native.system.manufacturer,native.system.model)}/>}
-      {known("hardware")&&native?.board?.memorySlots!=null&&<IconRow label="Memory slots" value={shown(native.board.memorySlots)}/>}
-      {known("hardware")&&native?.board?.maximumMemory&&<IconRow label="Maximum memory" value={native.board.maximumMemory}/>}
+      {detailKnown("board")&&native?.board?.version&&<IconRow label="Revision" value={native.board.version}/>}
+      {detailKnown("board")&&native?.system?.manufacturer&&<IconRow label="System" value={describe(native.system.manufacturer,native.system.model)}/>}
+      {detailKnown("board")&&native?.board?.memorySlots!=null&&<IconRow label="Memory slots" value={shown(native.board.memorySlots)}/>}
+      {detailKnown("board")&&native?.board?.maximumMemory&&<IconRow label="Maximum memory" value={native.board.maximumMemory}/>}
     </FrostedCard>,
 
     <FrostedCard key="processor" className="dashboard-processor">
-      {header("Processor",["totals","hardware",...(coresExpanded?["cores"]:[])])}
+      {header("Processor",["totals","hardware",detailKey("board"),detailKey("package"),...(coresExpanded?["cores"]:[])])}
       <strong className="dashboard-processor-name">{shown(value("hardware",overview.cpuModel))}</strong>
       <IconRow label="CPU" value={overview.availability?.cpu===false?"—":shown(value("totals",overview.cpuPercent),"%")} icon={Cpu}/>
       {known("totals")&&overview.availability?.cpu!==false&&numeric(overview.cpuPercent)&&<ProgressBar value={overview.cpuPercent}/>}
       <small>{shown(value("hardware",numeric(overview.cpuCores)&&overview.cpuCores>0?overview.cpuCores:null))} cores / {shown(value("hardware",numeric(overview.cpuThreads)&&overview.cpuThreads>0?overview.cpuThreads:null))} threads · {known("hardware")&&numeric(overview.cpuSpeedGhz)&&overview.cpuSpeedGhz>0?overview.cpuSpeedGhz.toFixed(2)+" GHz":"clock unavailable"}</small>
-      {cpu?.socket&&<IconRow label="Socket" value={cpu.socket}/>}
-      {cpu?.packageTempC!=null&&<IconRow label="Package temperature" value={shown(cpu.packageTempC," °C")} icon={Thermometer}/>}
+      {detailKnown("board")&&cpu?.socket&&<IconRow label="Socket" value={cpu.socket}/>}
+      {detailKnown("package")&&cpu?.packageTempC!=null&&<IconRow label="Package temperature" value={shown(cpu.packageTempC," °C")} icon={Thermometer}/>}
       <details className="dashboard-details" open={coresExpanded} onToggle={event=>onCoresExpandedChange(event.currentTarget.open)}>
         <summary>Logical CPUs{loads.length?` (${loads.length})`:known("hardware")&&numeric(overview.cpuThreads)&&overview.cpuThreads>0?` (${overview.cpuThreads})`:""}</summary>
         {coresExpanded&&<>
@@ -158,10 +160,10 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
     </FrostedCard>,
 
     <FrostedCard key="system" className="overview-usage">
-      {header("System",["totals","hardware"])}
+      {header("System",["totals","hardware",detailKey("board")])}
       <IconRow label="Kernel" value={shown(value("hardware",overview.kernelVersion))} icon={Cpu}/>
-      {known("hardware")&&native?.system?.architecture&&<IconRow label="Architecture" value={native.system.architecture}/>}
-      {known("hardware")&&native?.system?.uefi!=null&&<IconRow label="Boot mode" value={native.system.uefi?"UEFI":"Legacy"}/>}
+      {detailKnown("board")&&native?.system?.architecture&&<IconRow label="Architecture" value={native.system.architecture}/>}
+      {detailKnown("board")&&native?.system?.uefi!=null&&<IconRow label="Boot mode" value={native.system.uefi?"UEFI":"Legacy"}/>}
       <IconRow label="Memory" value={overview.availability?.memory===false?"—":shown(value("totals",overview.memoryPercent),"%")} icon={MemoryStick}/>
       {known("totals")&&overview.availability?.memory!==false&&numeric(overview.memoryPercent)&&<ProgressBar value={overview.memoryPercent}/>}
       <small>{shown(value("totals",overview.memoryUsed))} / {shown(value("totals",overview.memoryTotal))} used (apps)</small>
@@ -182,7 +184,7 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
     </FrostedCard>,
 
     <FrostedCard key="interface">
-      {header("Interface",["hardware","network"])}
+      {header("Interface",[detailKey("interfaces"),"network"])}
       {interfaces===null||interfaces===undefined?<small>Interface telemetry not available from this server.</small>:interfaces.length===0?<small>No interfaces reported.</small>:<>
         {primary.map(data=><InterfaceRow key={data.name} data={data}/>)}
         {secondary.length>0&&<details className="dashboard-details"><summary>Virtual interfaces ({secondary.length})</summary>{secondary.map(data=><InterfaceRow key={data.name} data={data}/>)}</details>}
@@ -196,8 +198,8 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
     </FrostedCard>,
 
     <FrostedCard key="power">
-      {header("Power",["hardware","power"])}
-      {cpu?.packagePowerW!=null&&<IconRow label="CPU package power" value={shown(Math.round(cpu.packagePowerW)," W")} icon={Zap}/>}
+      {header("Power",[detailKey("package"),"power"])}
+      {detailKnown("package")&&cpu?.packagePowerW!=null&&<IconRow label="CPU package power" value={shown(Math.round(cpu.packagePowerW)," W")} icon={Zap}/>}
       {upsDevices.map(device=><div key={device.id} className="list-item">
         <div className="row"><strong>{device.model||device.name}</strong>{present(device.status)?<StatusPill status={device.status.toLowerCase().includes("online")?"running":"stopped"} label={device.status}/>:<small>Status unavailable</small>}</div>
         <div className="array-grid">
@@ -226,7 +228,7 @@ export function OverviewTab({ overview, coresExpanded, onCoresExpandedChange, do
     </FrostedCard>,
 
     <FrostedCard key="gpu">
-      {header("GPU",["hardware"])}
+      {header("GPU",[detailKey("gpu")])}
       {gpu==null?<small>GPU inventory unavailable.</small>:gpu.length===0?<small>No GPUs reported by the native API.</small>:gpu.map((gpu,index)=><div key={gpu.id||index} className="list-item"><IconRow label={gpu.vendor||"GPU"} value={describe(gpu.type,gpu.product)||"Unknown model"} icon={Monitor}/></div>)}
       <small className="dashboard-note">Live GPU utilisation is not exposed by the native inventory API.</small>
     </FrostedCard>,

@@ -20,7 +20,8 @@ async function until(check:()=>boolean|Promise<boolean>){
 it("legacy and modern overview routes share one bounded refresh, preserve shape and isolate cache after expiry/profile changes",async t=>{
   const cwd=process.cwd(),temp=await mkdtemp(path.join(tmpdir(),"unraid-compatibility-"));
   const oldKey=process.env.UNRAID_BFF_ENCRYPTION_KEY;
-  const hardware=deferred(),rotatedIdentity=deferred();
+  const hardware=deferred(),rotatedIdentity=deferred(),staleIdentity=deferred();
+  let holdStaleIdentity=false;
   let hardwareStarted=false,rotatedStarted=false,active=0,max=0,now=Date.now();
   t.mock.method(Date,"now",()=>now);
   const calls:Array<{op:string;profile:string}>=[];
@@ -36,6 +37,7 @@ it("legacy and modern overview routes share one bounded refresh, preserve shape 
       switch(op){
         case "DashboardIdentityCore":
           if(profile==="fixture-rotated"){rotatedStarted=true;await rotatedIdentity.promise;}
+          if(profile==="fixture-A"&&holdStaleIdentity)await staleIdentity.promise;
           data={vars:{name:profile==="fixture-A"?"Server A":profile==="fixture-rotated"?"Rotated A":"Server B",version:"7.4.1",regTy:"Plus"}};break;
         case "DashboardTotals":data={metrics:{cpu:{percentTotal:27},memory:{percentTotal:31,used:31,total:100}}};break;
         case "DashboardStorage":data={array:{state:"STARTED",capacity:{kilobytes:{used:40,total:100}},parityCheckStatus:{status:"Completed",errors:0}}};break;
@@ -100,8 +102,9 @@ it("legacy and modern overview routes share one bounded refresh, preserve shape 
     const badArchive=await archive("not-real",a.id);assert.equal(badArchive.status,409);
     hardware.resolve();
     await until(async()=>!(await modern(a.id)).body.refreshing);
-    // Advance past data freshness, but not the 60s transport backoff.
-    now+=31_000;
+    // Optional hardware failure no longer blocks healthy dynamic refreshes.
+    // Gate the next real identity response to test stale authorization before it arrives.
+    holdStaleIdentity=true;now+=31_000;
     const [oldStale,newStale]=await Promise.all([get("",a.id),modern(a.id)]);
     assert.equal(oldStale.status,200);assert.equal(oldStale.body.serverName,"Server A");
     assert.equal(oldStale.body.sections.identity.state,"stale");assert.equal(typeof oldStale.body.sections.identity.updatedAt,"number");
@@ -113,6 +116,7 @@ it("legacy and modern overview routes share one bounded refresh, preserve shape 
     assert.equal(calls.some(q=>q.op==="ArchiveNotification"),false);
     assert.equal(calls.filter(q=>q.op==="DashboardHardware").length,1);
 
+    staleIdentity.resolve();
     // Changing the key on the *same ID* discards the entire saved profile's cache.
     await saveServer({...common,id:a.id,name:"A",apiKey:"fixture-rotated"});
     const rotated=await modern(a.id);assert.equal(rotated.body.overview,null);
@@ -136,7 +140,7 @@ it("legacy and modern overview routes share one bounded refresh, preserve shape 
     assert.equal((await archive("notice-fixture-B")).status,409);
     assert.equal(calls.filter(q=>q.op==="ArchiveNotification").length,1);
   }finally{
-    hardware.resolve();rotatedIdentity.resolve();
+    hardware.resolve();rotatedIdentity.resolve();staleIdentity.resolve();
     if(bff)await close(bff);
     await close(native);
     process.chdir(cwd);

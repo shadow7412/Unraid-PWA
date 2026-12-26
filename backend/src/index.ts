@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { NextFunction, Request, Response } from "express";
 import { ensureCsrfCookie } from "./middleware/csrf.js";
+import { installTelemetrySocket } from "./services/telemetrySocket.js";
 import { apiRouter } from "./routes/api.js";
 
 const app = express();
@@ -105,6 +106,7 @@ app.get("*", (req, res, next) => {
   res.sendFile(path.join(frontendDistPath, "index.html"));
 });
 
-app.listen(port, () => {
+const listener=app.listen(port, () => {
   console.log(`Unraid PWA BFF listening on port ${port}`);
 });
+installTelemetrySocket(listener);

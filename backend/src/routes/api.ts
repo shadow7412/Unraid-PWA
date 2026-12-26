@@ -17,14 +17,11 @@ import {
 } from "../services/secretStore.js";
 import {
   archiveNotification,
-  fetchArray,
   fetchUnassigned,
   fetchDocker,
   readProgressiveDocker,
   fetchDockerIcon,
   fetchDockerLogs,
-  fetchShares,
-  fetchVms,
   hasWriteScopes,
   resolveServerName,
   runArrayAction,
@@ -42,7 +39,10 @@ import {
   parseServerUpdateBody,
 } from "./requestValidation.js";
 
+import {fetchSharedView,renewTelemetryLease,telemetryTicket} from "../services/telemetrySocket.js";
+
 export const apiRouter = Router();
+apiRouter.post("/telemetry/ticket",requireCsrf,telemetryTicket);
 
 const DOCKER_ACTIONS = ["start", "stop", "restart"] as const;
 const VM_ACTIONS = ["start", "stop", "pause", "resume", "forceStop", "reboot", "reset"] as const;
@@ -296,13 +296,14 @@ apiRouter.delete("/servers/:id", requireCsrf, writeRateLimit, async (req, res) =
   }
 });
 
-apiRouter.get("/servers/status", async (_req, res) => {
+apiRouter.get("/servers/status", async (req, res) => {
   try {
     const server = await loadServer();
     if (!server) {
       res.json({ configured: false });
       return;
     }
+    renewTelemetryLease(req,server);
     res.json({
       configured: true,
       id: server.id,
@@ -382,7 +383,7 @@ apiRouter.put("/settings/app", requireCsrf, writeRateLimit, async (req, res) => 
 
 apiRouter.get("/array", async (req, res) => {
   try {
-    await scopedRead(req,res,fetchArray);
+    await scopedRead(req,res,()=>fetchSharedView("array"));
   } catch (error) {
     res.status(500).json({
       error: "Array fetch failed",
@@ -446,7 +447,7 @@ apiRouter.get("/docker/:id/icon", async (req, res) => {
 
 apiRouter.get("/vms", async (req, res) => {
   try {
-    await scopedRead(req,res,fetchVms);
+    await scopedRead(req,res,()=>fetchSharedView("vms"));
   } catch (error) {
     res.status(500).json({
       error: "VM fetch failed",
@@ -457,7 +458,7 @@ apiRouter.get("/vms", async (req, res) => {
 
 apiRouter.get("/shares", async (req, res) => {
   try {
-    await scopedRead(req,res,fetchShares);
+    await scopedRead(req,res,()=>fetchSharedView("shares"));
   } catch (error) {
     res.status(500).json({
       error: "Shares fetch failed",

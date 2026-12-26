@@ -48,22 +48,24 @@ export function mergeOverviewSnapshot(previous: Overview | null, snapshot: Overv
     }
   }
 
-  const oldNative = previous.dashboard;
-  const native = next.dashboard;
-  if (retained.has("hardware") || retained.has("cores") || retained.has("users")) {
-    const hardware = retained.has("hardware") ? oldNative : native;
-    const cores = retained.has("cores") ? oldNative : native;
-    const users = retained.has("users") ? oldNative : native;
-    if (hardware || cores || users) {
-      // NativeDashboard is assembled from three independently sampled
-      // sections. Keep each one's actual fields, not the previous whole object.
-      next.dashboard = {
-        ...hardware,
-        cpu: hardware?.cpu || cores?.cpu ? {
-          ...hardware?.cpu,
-          logicalLoads: cores?.cpu?.logicalLoads,
-        } : undefined,
-        apiIdentity: users?.apiIdentity,
+  const oldNative=previous.dashboard,native=next.dashboard;
+  const keyFor=(detail:string)=>keys.has(detail)?detail:"hardware";
+  const source=(part:string)=>retained.has(part)?oldNative:native;
+  if(["hardware","cores","users","board","case","interfaces","gpu","package"].some(key=>retained.has(key))){
+    const hardware=source("hardware"),board=source(keyFor("board")),packages=source(keyFor("package"));
+    const cores=source("cores"),users=source("users");
+    if(hardware||board||packages||cores||users){
+      // The new backend samples these independently. Older snapshots carry
+      // every native field in hardware, so use that fallback only when the
+      // corresponding optional section does not exist.
+      next.dashboard={
+        ...hardware,board:board?.board,system:board?.system,
+        caseImage:source(keyFor("case"))?.caseImage,interfaces:source(keyFor("interfaces"))?.interfaces,
+        gpu:source(keyFor("gpu"))?.gpu,apiIdentity:users?.apiIdentity,
+        cpu:board?.cpu||packages?.cpu||cores?.cpu?{
+          ...board?.cpu,logicalLoads:cores?.cpu?.logicalLoads,
+          packagePowerW:packages?.cpu?.packagePowerW,packageTempC:packages?.cpu?.packageTempC,
+        }:undefined,
       } as NativeDashboard;
     }
   }
