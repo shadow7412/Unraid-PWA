@@ -77,7 +77,7 @@ test("configured shell first, independent identity/totals paint, no inactive-vie
   await expect(page.getByText("CPU 0 · 22%")).toBeVisible({timeout:1500});
   expect(calls.some(x=>x.includes("cores=1"))).toBe(true);
   await page.getByRole("button",{name:"Docker",exact:true}).click();
-  await expect(page.getByRole("heading",{name:"Docker Overview"})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
   expect(calls).toContain("/api/docker");
   expect(calls.some(x=>x==="/api/array"||x==="/api/vms"||x==="/api/shares")).toBe(false);
   expect(errors).toEqual([]);
@@ -99,7 +99,7 @@ test("cached dashboard paints on return, labels stale values and disables notifi
   await expect(archive).toBeDisabled();
   await expect(page.locator(".dashboard-card-age[data-state=aged] time").first()).toHaveAttribute("datetime",new Date(sampledAt).toISOString());
   await page.getByRole("button",{name:"Docker",exact:true}).click();
-  await expect(page.getByRole("heading",{name:"Docker Overview"})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
   await page.getByRole("button",{name:"Dash",exact:true}).click();
   await expect(page.getByText("31%",{exact:true})).toBeVisible({timeout:1500});
   await expect(archive).toBeDisabled();
@@ -369,7 +369,7 @@ test("WebSocket telemetry paints server pushes without browser data polling; cha
   expect(calls).not.toContain("/api/docker");
   current!.close({code:1011,reason:"fixture outage"});
   await expect.poll(()=>calls.includes("/api/docker")).toBe(true);
-  await expect(page.getByText("Docker Overview")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
 });
 
 test("processor age uses real CPU load rather than old static metadata or separately sampled package temperature",async({page})=>{

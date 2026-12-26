@@ -205,7 +205,7 @@ export default function App() {
             key={app.activeServerId ?? "default"}
             docker={app.docker}
             activeServerId={app.activeServerId}
-            canWriteControls={dataWrite}
+            canWriteControls={dataWrite&&!app.dockerAction}
             dockerSearch={app.dockerSearch}
             onDockerSearchChange={app.setDockerSearch}
             onOpenContainerInfo={app.setDockerInfoOpenId}
@@ -214,17 +214,20 @@ export default function App() {
 
         {app.setupDone && app.tab === "docker" && selectedDocker && (
           <DockerDetailsDialog
-            container={selectedDocker}
+            container={app.docker?.inventoryStale?{...selectedDocker,updateStatus:undefined}:selectedDocker}
             activeServerBaseUrl={app.activeServer?.baseUrl}
             nativeServer={app.activeServer}
             consoleVisible={consoleVisible}
             logsEnabled={!app.offline && app.dataState==="ready" && app.docker?.serverId === app.activeServerId}
             nativeConsoleEnabled={terminalVerified && dataWrite && app.docker?.serverId === app.activeServerId}
-            canWriteControls={dataWrite}
+            canWriteControls={dataWrite&&app.docker?.serverId===app.activeServerId&&!app.docker?.inventoryStale}
+            actionBusy={Boolean(app.dockerAction)}
+            pendingAction={app.dockerAction?.containerId===selectedDocker.id&&app.dockerAction.serverId===app.activeServerId?app.dockerAction.action:null}
             onClose={() => app.setDockerInfoOpenId(null)}
-            onRequestAction={(action) =>
-              app.setPendingAction({ target: "docker", id: selectedDocker.id, action })
-            }
+            onRequestAction={(action) => {
+              if(dataWrite&&app.activeServerId&&app.docker?.serverId===app.activeServerId&&!app.docker.inventoryStale&&!app.dockerAction)
+                void app.runDockerAction(app.activeServerId,selectedDocker.id,action);
+            }}
           />
         )}
 

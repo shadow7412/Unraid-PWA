@@ -1,6 +1,6 @@
 import { useRef,useState,type Dispatch,type SetStateAction } from "react";
 import { callApi, getCsrfFromCookie, isApiAbortError } from "../api";
-import type { PendingAction, ServerRecord } from "../types";
+import type { DockerAction, PendingAction, ServerRecord } from "../types";
 
 type ConnectionTestResponse = {
   ok: boolean;
@@ -46,6 +46,26 @@ type UseUnraidActionsInput = {
 export function useUnraidActions(input: UseUnraidActionsInput) {
   const arrayRunning=useRef(false);
   const [arrayActionRunning,setArrayActionRunning]=useState(false);
+  const dockerActionRef=useRef<{serverId:string;containerId:string;action:DockerAction}|null>(null);
+  const [dockerAction,setDockerAction]=useState(dockerActionRef.current);
+  async function runDockerAction(serverId:string,containerId:string,action:DockerAction){
+    if(dockerActionRef.current||input.activeServerId!==serverId)return;
+    const operation={serverId,containerId,action};
+    dockerActionRef.current=operation;setDockerAction(operation);
+    input.setMessage("");input.setMessageVariant(undefined);
+    try{
+      await callApi(`/api/docker/${encodeURIComponent(containerId)}/${action}`,{
+        method:"POST",headers:{"x-csrf-token":getCsrfFromCookie()??"","x-unraid-server-id":serverId},
+      });
+      input.setMessage(`Container ${action} requested.`);input.setMessageVariant("success");
+    }catch(error){
+      input.setMessage(error instanceof Error?error.message:"Container action failed.");
+      input.setMessageVariant("error");
+    }finally{
+      input.setReloadNonce(current=>current+1);
+      dockerActionRef.current=null;setDockerAction(null);
+    }
+  }
   async function runSetupConnectionTest(): Promise<{ scopes: string[]; missingScopes: string[] } | null> {
     const test = await callApi<ConnectionTestResponse>("/api/servers/test", {
       method: "POST",
@@ -345,6 +365,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
     handleTestConnection,
     runAction,
     arrayActionRunning,
+    dockerAction,runDockerAction,
     activateServer,
     renameServerById,
     setServerTrustSelfSigned,

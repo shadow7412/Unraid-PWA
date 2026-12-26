@@ -188,6 +188,7 @@ export type DockerData = {
     autoStart: boolean | null;
     stateLabel: string;
     status: "running" | "stopped" | "unknown";
+    updateStatus?: "UP_TO_DATE" | "UPDATE_AVAILABLE" | "REBUILD_READY";
   }>;
 };
 

@@ -29,6 +29,7 @@ type MockOptions = {
   statusFailure?: boolean;
   requests?: Array<{ path: string; serverId: string | undefined }>;
   failId?: string;
+  actionGate?: Promise<void>;
   allowSetup?: boolean;
   progressive?: () => {layout:unknown;refreshing:boolean;stale:boolean};
 };
@@ -48,7 +49,7 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
       "/api/array": { devices: [] },
       "/api/shares": { shares: [] },
       "/api/vms": { vms: [] },
-      "/api/docker": { summary: { running: 2, stopped: 1 }, containers: options.rows ?? containers, organizer: options.getLayout ? options.getLayout() : layout, serverId: options.getServerId?.() ?? "demo" },
+      "/api/docker": { summary: { running: (options.rows??containers).filter(c=>c.status==="running").length, stopped:(options.rows??containers).filter(c=>c.status==="stopped").length }, containers: options.rows ?? containers, organizer: options.getLayout ? options.getLayout() : layout, serverId: options.getServerId?.() ?? "demo" },
     };
     if(pathname==="/api/docker"&&route.request().headers()["x-unraid-docker-progressive"]==="1"&&options.progressive){
       const snapshot=options.progressive();
@@ -57,6 +58,7 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
     }
     if (pathname.startsWith("/api/docker/") && route.request().method() === "POST") {
       options.requests?.push({ path: pathname, serverId: route.request().headers()["x-unraid-server-id"] });
+      if(options.actionGate)await options.actionGate;
       const failed = pathname.includes(`/${options.failId}/`);
       await route.fulfill({ status: failed ? 403 : 200, contentType: "application/json", body: failed ? '{"error":"Permission denied"}' : '{"ok":true}' });
       return;
@@ -70,7 +72,7 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
   await page.goto("/");
   if (options.allowSetup) return;
   await page.getByRole("button", { name: /docker/i }).first().click();
-  await expect(page.getByText("Docker Overview")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
 }
 
 test("native nested folders collapse, search automatically opens matches, and retain details at mobile width", async ({ page }) => {
@@ -222,16 +224,8 @@ test("small screen keeps complete status and compact digest, details preserve fu
     {...container("c","Gamma","example/gamma"),autoStart:null}
   ]});
   const card = page.locator(".docker-container-card").filter({hasText:name});
-  await expect(card.locator(".docker-image")).toHaveText(image.replace(digest,"34435…"));
-  const digestVisible = await card.locator(".docker-image-digest").evaluate(el => {
-    const r=el.getBoundingClientRect(), p=el.parentElement!.getBoundingClientRect();
-    return r.right<=p.right && el.scrollWidth<=el.clientWidth;
-  });
-  expect(digestVisible).toBe(true);
-  await expect(page.getByText("example/beta:stable",{exact:true})).toBeVisible();
-  await expect(page.getByRole("img",{name:"Autostart on"})).toBeVisible();
-  await expect(page.getByRole("img",{name:"Autostart off"})).toBeVisible();
-  await expect(page.getByRole("img",{name:"Autostart unknown"})).toBeVisible();
+  await expect(card.locator(".docker-image")).toHaveCount(0);
+  await expect(card.getByRole("button",{name:"Open info for "+name})).toBeVisible();
   const dimensions = await card.evaluate(el=>{
     const pill = el.querySelector(".pill")!;
     const p = pill.getBoundingClientRect(), c = el.getBoundingClientRect();
@@ -240,7 +234,9 @@ test("small screen keeps complete status and compact digest, details preserve fu
   expect(dimensions).toEqual({noOverflow:true,pillInside:true,pillUnclipped:true});
   await page.getByRole("button",{name:"Open info for "+name}).click();
   const dialog = page.getByRole("dialog",{name:"Docker details"});
-  await expect(dialog.getByText(image,{exact:true})).toBeVisible();
+  await expect(dialog.locator(".docker-dialog-image")).toHaveText(image.replace(digest,digest.slice(0,12)+"…"));
+  await expect(dialog.locator(".docker-dialog-image")).toHaveAttribute("title",image);
+  expect(await dialog.evaluate(el=>el.querySelector(".dialog")!.scrollWidth<=el.querySelector(".dialog")!.clientWidth)).toBeTruthy();
   await expect(dialog.getByRole("checkbox",{name:"Autostart"})).toBeChecked();
   await expect(dialog.getByRole("checkbox",{name:"Autostart"})).toBeDisabled();
   await expect(dialog.getByText(/Change in native Unraid/)).toBeVisible();
@@ -266,4 +262,43 @@ test("progressive Docker starts showing inventory before folder metadata and dis
   await expect(page.getByText("Last known inventory · refresh unavailable")).toBeVisible({timeout:12000});
   await expect(page.getByRole("button",{name:"Actions for Services"})).toHaveCount(0);
   await expect(page.getByRole("heading",{name:"Gamma"})).toBeVisible();
+});
+
+test("container lifecycle is direct with pending feedback and no duplicate action",async({page})=>{
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>release=resolve);
+  const requests:NonNullable<MockOptions["requests"]>=[];
+  await mockApi(page,null,{write:true,requests,actionGate:gate,failId:"a"});
+  await page.getByRole("button",{name:"Open info for Alpha"}).click();
+  const dialog=page.getByRole("dialog",{name:"Docker details"});
+  await expect(dialog.getByRole("button",{name:"Start",exact:true})).toHaveCount(0);
+  const stop=dialog.getByRole("button",{name:"Stop",exact:true});
+  const restart=dialog.getByRole("button",{name:"Restart",exact:true});
+  await stop.click();
+  await expect(stop).toHaveAttribute("aria-busy","true");
+  await expect(restart).toBeDisabled();
+  await expect(stop).toBeDisabled();
+  await expect.poll(()=>requests).toEqual([{path:"/api/docker/a/stop",serverId:"demo"}]);
+  expect(await page.getByText("Confirm action",{exact:true}).count()).toBe(0);
+  release();
+  await expect(stop).toBeEnabled();
+  await expect(page.getByText(/Permission denied/)).toBeVisible();
+  await page.getByRole("button",{name:"Close docker details dialog"}).click();
+  await page.getByRole("button",{name:"Open info for Beta"}).click();
+  await expect(dialog.getByRole("button",{name:"Start",exact:true})).toBeEnabled();
+  await expect(dialog.getByRole("button",{name:"Stop",exact:true})).toHaveCount(0);
+});
+test("synthetic Docker tile prototype",async({page})=>{
+  const names=["Media library","Photo service","Download manager","Audio library","Reverse proxy","Metrics","Automation","Backup worker","Document index","File browser","Log viewer","Development"];
+  const demoRows=names.map((name,i)=>({...container("demo-"+i,name,"example/fixture",i%4===3?"stopped":"running"),updateStatus:i===1?"UPDATE_AVAILABLE":i===5?"REBUILD_READY":i===2?"UP_TO_DATE":undefined}));
+  const groups=["Media","Infrastructure","Tools"].map((name,i)=>({type:"folder",id:"g"+i,name,children:demoRows.slice(i*4,i*4+4).map(c=>({type:"container",containerId:c.id}))}));
+  await page.setViewportSize({width:1440,height:900});
+  await mockApi(page,groups,{write:true,rows:demoRows});
+  for(const name of ["Media","Infrastructure","Tools"])await page.getByRole("button",{name:new RegExp(name+" 3/4 running")}).click();
+  await expect(page.getByText("Update available",{exact:true})).toBeVisible();
+  expect(await page.locator(".docker-tiles").first().evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBeGreaterThan(2);
+  if(process.env.DOCKER_TILES_DESKTOP_SCREENSHOT)await page.screenshot({path:process.env.DOCKER_TILES_DESKTOP_SCREENSHOT,fullPage:true,animations:"disabled"});
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  if(process.env.DOCKER_TILES_MOBILE_SCREENSHOT)await page.screenshot({path:process.env.DOCKER_TILES_MOBILE_SCREENSHOT,fullPage:false,animations:"disabled"});
 });

@@ -431,6 +431,8 @@ type DockerCache={
   fingerprint:string; variant:number|null; raw:unknown; rawPending:Promise<unknown>|null;
   mapped:DockerResponse|null; updatedAt:number|null; retryAt:number; failures:number; failed:boolean; refreshing:boolean;
   organizer:unknown; organizerAttemptedAt:number|null; organizerRetryAt:number; organizerPending:Promise<unknown>|null; organizerMapping:boolean;
+  updateRows:Map<string,{name:string;image:string;status:NonNullable<DockerResponse["containers"][number]["updateStatus"]>}>;
+  updateSampleAt:number;updateRetryAt:number;updatePending:boolean;
   iconRows:Map<string,IconMetadata>; icons:Map<string,IconEntry>;
 };
 const dockerCaches=new Map<string,DockerCache>();
@@ -439,7 +441,7 @@ function dockerCache(server:StoredServer):DockerCache{
   const prior=dockerCaches.get(server.id);
   if(prior?.fingerprint===fingerprint)return prior;
   const state:DockerCache={fingerprint,variant:null,raw:null,rawPending:null,mapped:null,updatedAt:null,retryAt:0,failures:0,failed:false,refreshing:false,
-    organizer:null,organizerAttemptedAt:null,organizerRetryAt:0,organizerPending:null,organizerMapping:false,iconRows:new Map(),icons:new Map()};
+    organizer:null,organizerAttemptedAt:null,organizerRetryAt:0,organizerPending:null,organizerMapping:false,updateRows:new Map(),updateSampleAt:0,updateRetryAt:0,updatePending:false,iconRows:new Map(),icons:new Map()};
   dockerCaches.set(server.id,state);return state;
 }
 function readDockerRaw(server:StoredServer,state:DockerCache):Promise<unknown>{
@@ -485,6 +487,39 @@ function rememberIcons(state:DockerCache,mapped:DockerResponse){
   for(const [id,entry] of state.icons)if(!rows.has(id)||entry.metadata!==JSON.stringify(rows.get(id)))state.icons.delete(id);
   state.iconRows=rows;
 }
+function refreshDockerUpdates(server:StoredServer,state:DockerCache,mapped:DockerResponse){
+  const now=Date.now();
+  if(state.updatePending||now<state.updateRetryAt||now-state.updateSampleAt<DOCKER_ORGANIZER_INTERVAL)return;
+  state.updatePending=true;
+  const query="query DockerUpdateStatuses { docker { containerUpdateStatuses { name updateStatus } } }";
+  void gqlRequest<{docker?:{containerUpdateStatuses?:unknown}}>(query,{},server,true).then(data=>{
+    const rows=data.docker?.containerUpdateStatuses;
+    if(!Array.isArray(rows))throw Error("Docker update status unavailable");
+    if(dockerCaches.get(server.id)!==state)return;
+    const matches=new Map<string,unknown>();
+    for(const row of rows){
+      if(typeof row?.name!=="string")continue;
+      const name=row.name.replace(/^\//,"");
+      matches.set(name,matches.has(name)?null:row.updateStatus);
+    }
+    const entries:typeof state.updateRows=new Map();
+    for(const container of mapped.containers){
+      const status=matches.get(container.name);
+      if(status==="UP_TO_DATE"||status==="UPDATE_AVAILABLE"||status==="REBUILD_READY")
+        entries.set(container.id,{name:container.name,image:container.image,status});
+    }
+    state.updateRows=entries;state.updateSampleAt=Date.now();state.updateRetryAt=0;
+  }).catch(()=>{state.updateRows.clear();state.updateRetryAt=Date.now()+300_000;}).finally(()=>{
+    state.updatePending=false;notifyTelemetryChange(server.id);
+  });
+}
+function projectDockerUpdates(state:DockerCache,mapped:DockerResponse|null,stale:boolean,now:number){
+  if(!mapped||stale||now-state.updateSampleAt>DOCKER_ORGANIZER_INTERVAL+REQUEST_TIMEOUT_MS)return mapped;
+  return {...mapped,containers:mapped.containers.map(container=>{
+    const row=state.updateRows.get(container.id);
+    return row&&row.name===container.name&&row.image===container.image?{...container,updateStatus:row.status}:container;
+  })};
+}
 async function refreshDocker(server:StoredServer,state:DockerCache,interval:number){
   try{
     const raw=await readDockerRaw(server,state);
@@ -502,6 +537,7 @@ async function refreshDocker(server:StoredServer,state:DockerCache,interval:numb
         if(dockerCaches.get(server.id)===state&&state.raw===latest)state.mapped=grouped;
       }).catch(()=>undefined).finally(()=>{state.organizerMapping=false;notifyTelemetryChange(server.id);});
     }
+    refreshDockerUpdates(server,state,mapped);
   }catch{state.failed=true;state.failures++;state.retryAt=Date.now()+Math.min(60_000,interval*2**state.failures);}
   finally{state.refreshing=false;notifyTelemetryChange(server.id);}
 }
@@ -515,7 +551,7 @@ export function readProgressiveDocker(server:StoredServer,intervalMs:unknown,own
   // Owner-only SSH-derived metadata is overlaid for this exact authenticated
   // session, never added to the shared GraphQL inventory cache.
   const owner=state.mapped?.organizerSource==="flat"?readOwnerFolderView(server,ownerCookie):{value:null,refreshing:false};
-  const docker=state.mapped&&owner.value?applyLegacyFolders(state.mapped,state.raw,owner.value):state.mapped;
+  const docker=projectDockerUpdates(state,state.mapped&&owner.value?applyLegacyFolders(state.mapped,state.raw,owner.value):state.mapped,stale,now);
   return {docker,refreshing:state.refreshing||state.organizerPending!==null||state.organizerMapping||owner.refreshing,updatedAt:state.updatedAt,stale,
     organizerRefreshing:state.organizerAttemptedAt===null||state.organizerPending!==null||state.organizerMapping||owner.refreshing};
 }
