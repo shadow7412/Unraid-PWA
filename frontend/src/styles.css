@@ -1691,3 +1691,7 @@ button.danger-button:hover:not(:disabled) { background:#c03b49; }
 .docker-folder-create { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 .docker-folder-create input { flex:1; min-width:0; }
 .docker-folder-create-buttons { display:flex; gap:.5rem; margin-left:auto; }
+
+.docker-image-update-action { display:flex; align-items:center; gap:.6rem; margin-block:.5rem; }
+.docker-image-update-action button { flex:none; }
+.docker-image-update-action small { min-width:0; }

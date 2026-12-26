@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 ROOT=pathlib.Path("/boot/config/plugins/dockerMan/templates-user")
 FOLDER_FILE=pathlib.Path("/boot/config/plugins/folder.view/docker.json")
+UPDATE_STATUS_FILE=pathlib.Path("/var/lib/docker/unraid-update-status.json")
 ID=re.compile(r"^[a-f0-9]{64}$")
 NAME=re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 MANAGER="net.unraid.docker.managed"
@@ -98,12 +99,37 @@ def old_data(engine,id,root):
     check(data is None or labels.get(MANAGER)=="dockerman","Existing template must be resolved in native Unraid before adopting")
     return old,path,data
 
+def image_digests(image):
+    return {d.rsplit("@",1)[-1] for d in (image or {}).get("RepoDigests") or [] if isinstance(d,str) and "@sha256:" in d}
+
+def available_update(engine,old,image=None):
+    # Same cached, repository-keyed registry comparison read by DockerMan.
+    # Require both digests, actual old immutable image identity and a tagged
+    # reference. Never infer an update from UNKNOWN or a digest-pinned image.
+    ref=old["Config"].get("Image")
+    labels=old["Config"].get("Labels") or {}
+    if labels.get(MANAGER)!="dockerman" or any(k.startswith("com.docker.compose.") for k in labels):return None
+    if not isinstance(ref,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*",ref) or ref.startswith("sha256:"):return None
+    key=ref if "/" in ref else "library/"+ref
+    if ":" not in key.rsplit("/",1)[-1]:key+=":latest"
+    try:
+        statuses=json.loads(UPDATE_STATUS_FILE.read_text())
+        entry=statuses.get(key) if isinstance(statuses,dict) else None
+        if not isinstance(entry,dict) or entry.get("status")!="false":return None
+        local,remote=entry.get("local"),entry.get("remote")
+        if not all(isinstance(v,str) and re.fullmatch(r"sha256:[0-9a-f]{64}",v) for v in (local,remote)) or local==remote:return None
+        image=image if image is not None else engine.image(old["Image"])
+        digests=image_digests(image)
+        return remote if image and image.get("Id")==old["Image"] and local in digests and remote not in digests else None
+    except (OSError,ValueError,TypeError):return None
+
 def load(engine,id,root):
     old,p,data=old_data(engine,id,root)
     image=engine.image(old["Image"])
     check(image is not None,"Current image is not available locally")
     return {"old":old,"image":image.get("Config") or {},"template":data.decode() if data is not None else None,
-            "templateRevision":digest(data) if data is not None else None,"revision":revision(old)}
+            "templateRevision":digest(data) if data is not None else None,"revision":revision(old),
+            "updateAvailable":data is not None and bool(available_update(engine,old,image))}
 
 def directory_suggestions(engine,id,value,root):
     old,_,_=old_data(engine,id,root)
@@ -291,11 +317,18 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
     old,p,data=old_data(engine,id,root)
     name=old["Name"].lstrip("/")
     check(request["revision"]==revision(old) and request["templateRevision"]==(digest(data) if data is not None else None),"Container or template changed; reopen editor")
-    staged=request["xml"].encode()
-    check(0<len(staged)<=MAX_BYTES,"Staged template exceeds editor response capacity")
+    updating=request.get("action")=="update"
     adopt=data is None
-    check(bool(request["adopt"])==adopt,"Template state changed")
-    changes=request["changes"]
+    if updating:
+        check(not adopt and (old["Config"].get("Labels") or {}).get(MANAGER)=="dockerman","Matching DockerMan template required")
+        # Image-only operation: no client-supplied reference, XML, changes or
+        # alternate recreate implementation. Template is not written at all.
+        staged=data;changes=[]
+    else:
+        staged=request["xml"].encode()
+        check(0<len(staged)<=MAX_BYTES,"Staged template exceeds editor response capacity")
+        check(bool(request["adopt"])==adopt,"Template state changed")
+        changes=request["changes"]
     cfg,host=patch_runtime(old,changes,adopt);networks=network_payload(old)
     first_conflicts=conflicts(engine,old,host)
     if first_conflicts:raise Collision(first_conflicts)
@@ -306,7 +339,16 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
         except BlockingIOError:raise Reject("Another container edit is in progress")
         check(revision(engine.inspect(id))==request["revision"] and template_bytes(p)==data,"Container or template changed; reopen editor")
         prior_image=engine.image(old["Config"]["Image"])
-        if cfg["Image"]!=old["Config"]["Image"]:
+        if updating:
+            remote=available_update(engine,old)
+            check(remote is not None,"Update availability changed; refresh Docker")
+            engine.pull(cfg["Image"])
+            image=engine.image(cfg["Image"])
+            check(image is not None and image["Id"]!=old["Image"],"Pull did not provide a different image; refresh Docker")
+            check(remote in image_digests(image),"Remote image changed since the update check; refresh Docker")
+            check(engine.image(old["Image"]) is not None,"Previous image no longer available for rollback")
+            expected_image=image["Id"]
+        elif cfg["Image"]!=old["Config"]["Image"]:
             image=engine.image(cfg["Image"])
             if image is None:engine.pull(cfg["Image"]);image=engine.image(cfg["Image"])
             check(image is not None,"Requested image unavailable")
@@ -345,10 +387,11 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
                     original=next((m for m in old["Mounts"] if m["Destination"]==c["target"]),None)
                     rw=c["mode"]=="rw" if c["kind"]=="add" else bool(original and original["RW"])
                     check(actual[0]["RW"]==rw,"Replacement path access differs from request")
-            atomic_write(p,staged,data);committed=True
+            if not updating:
+                atomic_write(p,staged,data);committed=True
             check(template_bytes(p)==staged,"Saved template failed verification")
             engine.remove(id)
-            return {"containerId":new_id,"status":"saved"}
+            return {"containerId":new_id,"status":"updated" if updating else "saved"}
         except BaseException:
             # Restore existing template only if it is still exactly our write.
             if (committed or data!=staged) and template_bytes(p)==staged:
@@ -461,7 +504,7 @@ def handle(request,engine=None,root=ROOT):
     if action in ("folder-save","folder-create"):return folder_save(engine,request,FOLDER_FILE)
     if action=="load":return load(engine,request["id"],root)
     if action=="directories":return directory_suggestions(engine,request["id"],request["value"],root)
-    if action=="save":return save(engine,request,root)
+    if action in ("save","update"):return save(engine,request,root)
     raise Reject("Unsupported editor operation")
 
 def main():

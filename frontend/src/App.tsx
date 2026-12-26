@@ -237,6 +237,14 @@ export default function App() {
             onClose={() => app.setDockerInfoOpenId(null)}
             onTemplateSaved={()=>{app.setDockerInfoOpenId(null);app.refreshData();}}
             onFolderSaved={app.refreshData}
+            onRequestUpdate={async template=>{
+              if(!dataWrite||!app.activeServerId||app.docker?.serverId!==app.activeServerId||app.docker.inventoryStale||app.dockerAction||
+                selectedDocker.composeProject||selectedDocker.updateStatus!=="UPDATE_AVAILABLE"||!terminalVerified||!hostTerminalVisible)return false;
+              const id=selectedDocker.id;
+              const ok=await app.runDockerImageUpdate(app.activeServerId,id,template);
+              if(ok)app.setDockerInfoOpenId(current=>current===id?null:current);
+              return ok;
+            }}
             onRequestAction={(action) => {
               if(dataWrite&&app.activeServerId&&app.docker?.serverId===app.activeServerId&&!app.docker.inventoryStale&&!app.dockerAction)
                 void app.runDockerAction(app.activeServerId,selectedDocker.id,action);
