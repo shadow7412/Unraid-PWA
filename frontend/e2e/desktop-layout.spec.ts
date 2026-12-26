@@ -116,10 +116,9 @@ test("desktop dashboard uses available columns, top navigation, 5px cards and ce
   const card=page.locator(".docker-container-card").first();
   await expect(card).toContainText("A very long descriptive container name");
   await card.evaluate(async el=>{await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));});
-  const name=await card.locator(".docker-title").boundingBox(), image=await card.locator(".docker-image").boundingBox(), actions=await card.locator(".docker-card-actions").boundingBox();
-  expect(name!.x).toBeLessThan(image!.x);
-  expect(image!.x).toBeLessThan(actions!.x);
-  expect(Math.abs(name!.y+name!.height/2-(actions!.y+actions!.height/2))).toBeLessThan(2);
+  const tile=await card.boundingBox();
+  expect(tile!.width).toBeLessThan(350);
+  expect(await card.getByRole("button",{name:/Open info for/}).count()).toBe(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
 });
 

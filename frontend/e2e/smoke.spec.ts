@@ -85,6 +85,7 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
             network: "bridge",
             endpoint: "0.0.0.0:1111",
             status: "running",
+            stateLabel:"RUNNING",
           },
         ],
       }),
@@ -106,11 +107,10 @@ test("smoke: setup, open dashboard, request container restart", async ({ page })
   // Dashboard visible
   await expect(page.getByRole("heading", {name:"Processor",exact:true})).toBeVisible();
   await page.getByRole("button", { name: /docker/i }).first().click();
-  await expect(page.getByText("Docker Overview")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Docker overview"})).toBeVisible();
 
-  // Trigger restart from the current container details UI with confirmation
+  // Trigger restart from the current container details UI directly
   await page.getByRole("button", {name:"Open info for ApacheGuacamole"}).click();
   await page.getByRole("button", { name: "Restart" }).first().click();
-  await expect(page.getByRole("dialog").filter({hasText:"Confirm action"})).toBeVisible();
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await expect(page.getByRole("dialog").filter({hasText:"Confirm action"})).toHaveCount(0);
 });

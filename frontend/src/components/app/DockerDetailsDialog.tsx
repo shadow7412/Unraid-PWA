@@ -1,9 +1,10 @@
-import { LayoutGrid, Network, X } from "lucide-react";
+import { LayoutGrid, LoaderCircle, Network, X } from "lucide-react";
 import { dockerIconProxyUrl, resolveDockerWebUiUrl } from "../../lib/ui";
 import type { DockerAction, DockerData, ServerRecord } from "../../types";
 import { DockerLogo } from "../DockerLogo";
 import { IconRow } from "../IconRow";
 import { StatusPill } from "../StatusPill";
+import { dockerUpdateLabel } from "./DockerUpdateStatus";
 import { ContainerLogs } from "./ContainerLogs";
 import { DirectTerminal } from "./DirectTerminal";
 import { UrlValue } from "./UrlValue";
@@ -14,6 +15,8 @@ type DockerDetailsDialogProps = {
   container: DockerContainer;
   activeServerBaseUrl: string | undefined;
   canWriteControls: boolean;
+  actionBusy:boolean;
+  pendingAction:DockerAction|null;
   nativeServer: ServerRecord | null;
   nativeConsoleEnabled: boolean;
   consoleVisible: boolean;
@@ -25,7 +28,7 @@ type DockerDetailsDialogProps = {
 export function DockerDetailsDialog({
   container,
   activeServerBaseUrl,
-  canWriteControls,
+  canWriteControls,actionBusy,pendingAction,
   nativeServer,
   nativeConsoleEnabled,
   consoleVisible,
@@ -34,6 +37,13 @@ export function DockerDetailsDialog({
   onRequestAction,
 }: DockerDetailsDialogProps) {
   const resolvedWebUi = resolveDockerWebUiUrl(container.endpoint, activeServerBaseUrl);
+  const state=(container.stateLabel??"").trim().toLowerCase();
+  const running=container.status==="running"&&state==="running";
+  const stopped=container.status==="stopped"&&(state==="exited"||state==="stopped");
+  const actions:DockerAction[]=running?["stop","restart"]:stopped?["start"]:[];
+  if(pendingAction&&!actions.includes(pendingAction))actions.push(pendingAction);
+  const imageDisplay=container.image.replace(/sha256:([\da-f]{12})[\da-f]{52}/gi,"sha256:$1…");
+  const updateLabel=dockerUpdateLabel(container.updateStatus);
 
   return (
     <div
@@ -62,7 +72,7 @@ export function DockerDetailsDialog({
             />
             <div className="docker-dialog-title">
               <h3>{container.name}</h3>
-              <small className="docker-dialog-image dialog-meta" title={container.image}>{container.image}</small>
+              <small className="docker-dialog-image dialog-meta" title={container.image}>{imageDisplay}</small>
             </div>
           </div>
           <div className="docker-card-actions">
@@ -108,18 +118,13 @@ export function DockerDetailsDialog({
           )}
         </div>
 
-        <div className="actions">
-          <button disabled={!canWriteControls} onClick={() => onRequestAction("start")}>
-            Start
-          </button>
-          <button disabled={!canWriteControls} onClick={() => onRequestAction("stop")}>
-            Stop
-          </button>
-          <button disabled={!canWriteControls} onClick={() => onRequestAction("restart")}>
-            Restart
-          </button>
-        </div>
-        {!canWriteControls && <small>Write controls disabled: current API scopes are read-only.</small>}
+        {updateLabel&&<IconRow label="Image update" value={updateLabel}/>}
+        {actions.length>0?<div className="actions">
+          {actions.map(action=><button key={action} disabled={!canWriteControls||actionBusy} aria-busy={pendingAction===action}
+            onClick={()=>onRequestAction(action)}>{pendingAction===action&&<LoaderCircle size={16} className="docker-action-spinner" aria-hidden="true"/>}
+            {action[0].toUpperCase()+action.slice(1)}</button>)}
+        </div>:<small>Container actions unavailable for this state.</small>}
+        {actions.length>0&&!canWriteControls && <small>Container controls unavailable.</small>}
         <ContainerLogs server={nativeServer} containerId={container.id} enabled={logsEnabled}/>
         {consoleVisible&&<DirectTerminal server={nativeServer} target={{type:"container",container}} enabled={nativeConsoleEnabled} />}
       </div>

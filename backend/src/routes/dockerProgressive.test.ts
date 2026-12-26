@@ -36,6 +36,11 @@ it("progressive Docker paints real inventory and exact mounted folders before na
       if(query.includes("webUiUrl")){res.end(JSON.stringify({errors:[{message:'Cannot query field "webUiUrl" on type "DockerContainer"'}]}));return;}
       res.end(JSON.stringify({data:{docker:{containers:key==="fixture-A"?rows:[{...rows[0],names:["/foreign"]}]}}}));return;
     }
+    if(op==="DockerUpdateStatuses"){
+      res.end(JSON.stringify({data:{docker:{containerUpdateStatuses:key==="fixture-A"?[
+        {name:"alpha",updateStatus:"UPDATE_AVAILABLE"},{name:"media-one",updateStatus:"REBUILD_READY"},{name:"unmatched",updateStatus:"UNKNOWN"}]:
+        [{name:"foreign",updateStatus:"UP_TO_DATE"}]}}}));return;
+    }
     if(op==="DockerOrganizer"){
       if(key==="fixture-A"){organizerBlocked=true;await gate;}
       const views=key==="fixture-B"?[{id:"default",rootId:"root",flatEntries:[{id:"g",type:"folder",name:"Native only",parentId:"root"},{id:"e",type:"container",parentId:"g",meta:{id:"a"}}]}]:[];
@@ -83,6 +88,10 @@ it("progressive Docker paints real inventory and exact mounted folders before na
     assert.deepEqual(iconPaths,["/plugins/dynamix.docker.manager/images/alpha-icon.png"]);
     assert.deepEqual(ops,initialOps);
     unblock();await until(async()=>!(await snapshot(a.id)).refreshing);
+    await until(async()=>(await snapshot(a.id)).docker.containers[0].updateStatus==="UPDATE_AVAILABLE");
+    assert.equal((await snapshot(a.id)).docker.containers[1].updateStatus,"REBUILD_READY");
+    assert.equal((await snapshot(a.id)).docker.containers[2].updateStatus,undefined);
+    assert.equal(ops.filter(x=>x==="DockerUpdateStatuses").length,1);
     const before=ops.filter(x=>x==="Docker").length;
     now+=2500;await snapshot(a.id);
     await until(async()=>!(await snapshot(a.id)).refreshing);
@@ -90,7 +99,7 @@ it("progressive Docker paints real inventory and exact mounted folders before na
     assert.equal(ops.filter(x=>x==="DockerOrganizer").length,1);
     inventoryFails=true;now+=2500;await snapshot(a.id);
     await until(async()=>!(await snapshot(a.id)).refreshing);
-    const failed=await snapshot(a.id);assert.equal(failed.stale,true);assert.equal(failed.docker.containers.length,3);
+    const failed=await snapshot(a.id);assert.equal(failed.stale,true);assert.equal(failed.docker.containers.length,3);assert.equal(failed.docker.containers[0].updateStatus,undefined);
     inventoryFails=false;
     await setActiveServer(b.id);assert.equal((await snapshot(b.id)).docker,null);
     await until(async()=>!(await snapshot(b.id)).refreshing);

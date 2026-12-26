@@ -1,13 +1,12 @@
-import { Activity, ChevronDown, ChevronRight, CircleX, Folder, Info, Power, Zap, ZapOff, CircleHelp } from "lucide-react";
+import { Activity, ChevronDown, ChevronRight, CircleX, Folder, Info, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
 import { dockerIconProxyUrl } from "../../lib/ui";
 import { countDockerOrganizer, filterDockerOrganizer, findDockerFolder, folderContainers } from "../../lib/dockerOrganizer";
 import type { DockerData, DockerOrganizerNode } from "../../types";
 import { FrostedCard } from "../FrostedCard";
-import { IconRow } from "../IconRow";
-import { SectionHeader } from "../SectionHeader";
 import { StatusPill } from "../StatusPill";
 import { DockerLogo } from "../DockerLogo";
+import { DockerUpdateStatus } from "./DockerUpdateStatus";
 import { DockerFolderActionsDialog, type FolderActionPlan } from "./DockerFolderActionsDialog";
 
 type DockerTabProps = {
@@ -29,7 +28,14 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
   const containers = new Map(docker?.containers.map((item) => [item.id, item]));
 
   function renderNodes(items: DockerOrganizerNode[]) {
-    return items.map((item) => {
+    const groups: Array<{type:"tiles";items:Extract<DockerOrganizerNode,{type:"container"}>[]} | Extract<DockerOrganizerNode,{type:"folder"}>> = [];
+    for(const item of items){
+      if(item.type==="folder"){groups.push(item);continue;}
+      const last=groups[groups.length-1];
+      if(last?.type==="tiles")last.items.push(item);
+      else groups.push({type:"tiles",items:[item]});
+    }
+    return groups.map(item => {
       if (item.type === "folder") {
         const open = searching || expanded.has(item.id);
         const Chevron = open ? ChevronDown : ChevronRight;
@@ -65,7 +71,7 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
               <button type="button" className="icon-button docker-folder-action" aria-label={`Actions for ${item.name}`}
                 title={`Start or stop containers in ${item.name}`}
                 onClick={() => setFolderPlan({ folder: fullFolder, containers: descendants, serverId: activeServerId! })}>
-                <Power size={16} aria-hidden="true" />
+                <MoreHorizontal size={18} aria-hidden="true" />
               </button>
             )}
             </div>
@@ -77,46 +83,35 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
           </section>
         );
       }
-      const container = containers.get(item.containerId);
-      if (!container) return null;
-      const autoStart = container.autoStart === true ? "Autostart on" : container.autoStart === false ? "Autostart off" : "Autostart unknown";
-      const AutoStartIcon = container.autoStart === true ? Zap : container.autoStart === false ? ZapOff : CircleHelp;
-      const digestMatch = container.image.match(/(sha256:)([a-f0-9]{64})$/i);
-      const digestLabel = digestMatch ? digestMatch[1] + digestMatch[2].slice(0, 5) + "…" : null;
-      const imagePrefix = digestMatch ? container.image.slice(0, -digestMatch[0].length) : container.image;
-      return (
-        <FrostedCard className="docker-container-card" key={container.id}>
-          <div className="row">
-            <div className="docker-title">
-              <DockerLogo name={container.name} iconUrl={container.iconUrl} fallbackIconUrl={dockerIconProxyUrl(container.id,activeServerId??undefined)} />
-              <h3 title={container.name}>{container.name}</h3>
-            </div>
-            <div className="docker-card-actions">
-              <span className={"docker-autostart " + (container.autoStart === true ? "on" : "")} role="img" aria-label={autoStart} title={autoStart}><AutoStartIcon size={15} aria-hidden="true" /></span>
-              <StatusPill status={container.status} />
-              <button
-                className="icon-button notification-archive"
-                type="button"
-                onClick={() => onOpenContainerInfo(container.id)}
-                aria-label={`Open info for ${container.name}`}
-                title="Container details"
-              >
-                <Info size={14} />
+      return <div className="docker-tiles" key={"tiles-"+item.items[0].containerId}>
+        {item.items.map(({containerId})=>{
+          const container=containers.get(containerId);
+          if(!container)return null;
+          return (
+            <FrostedCard className="docker-container-card" key={container.id}>
+              <button type="button" className="docker-tile-button" aria-label={`Open info for ${container.name}`}
+                onClick={()=>onOpenContainerInfo(container.id)}>
+                <div className="docker-tile-heading">
+                  <DockerLogo name={container.name} iconUrl={container.iconUrl} fallbackIconUrl={dockerIconProxyUrl(container.id,activeServerId??undefined)} />
+                  <h3 className="docker-tile-name" title={container.name}>{container.name}</h3>
+                  <Info className="docker-tile-info" size={15} aria-hidden="true"/>
+                </div>
+                <div className="docker-tile-status">
+                  <StatusPill status={container.status} />
+                  {!docker?.inventoryStale&&<DockerUpdateStatus status={container.updateStatus}/>}
+                </div>
               </button>
-            </div>
-          </div>
-          <small className="docker-image" title={container.image}>
-            <span className="docker-image-prefix">{imagePrefix}</span>{digestLabel && <span className="docker-image-digest">{digestLabel}</span>}
-          </small>
-        </FrostedCard>
-      );
+            </FrostedCard>
+          );
+        })}
+      </div>;
     });
   }
 
   return (
     <>
       <FrostedCard className="docker-overview">
-        <SectionHeader title="Docker Overview" />
+        <div className="docker-toolbar" role="region" aria-label="Docker overview">
         <label className="search-inline-label">
           <input
             className="search-inline-input"
@@ -127,14 +122,13 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
           />
         </label>
         <div className="docker-summary">
-          <IconRow label="Running" value={`${docker?.summary.running ?? "—"}`} icon={Activity} />
-          <IconRow label="Stopped" value={`${docker?.summary.stopped ?? "—"}`} icon={CircleX} />
+          <span className="docker-summary-running"><Activity size={15} aria-hidden="true"/> <strong>{docker?.summary.running ?? "—"}</strong> running</span>
+          <span><CircleX size={15} aria-hidden="true"/> <strong>{docker?.summary.stopped ?? "—"}</strong> stopped</span>
+        </div>
         </div>
       </FrostedCard>
-      {docker?.organizerSource === "flat" && !docker?.organizerRefreshing && <p className="docker-search-count">No folder groups supplied by this server.</p>}
       {docker?.inventoryStale && <p className="docker-search-count">Last known inventory · refresh unavailable</p>}
-      {docker?.organizerSource === "legacy" && <p className="docker-search-count">FolderView layout · read-only organization</p>}
-      {searching && <p className="docker-search-count">{countDockerOrganizer(nodes)} results · matching folders open automatically</p>}
+      {searching && <p className="docker-search-count">{countDockerOrganizer(nodes)} results</p>}
       <div className="docker-list">
         {renderNodes(nodes)}
         {docker && nodes.length === 0 && <p className="docker-empty">{searching ? "No matching containers or folders" : "No containers"}</p>}
