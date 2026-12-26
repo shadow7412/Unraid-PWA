@@ -237,4 +237,4 @@ export type ArrayAction = "start" | "stop";
 export type PendingAction =
   | { target: "docker"; id: string; action: DockerAction }
   | { target: "vm"; id: string; action: VmAction }
-  | { target: "array"; action: ArrayAction };
+  | { target: "array"; action: ArrayAction; serverId:string; profileKey:string };

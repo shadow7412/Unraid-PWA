@@ -698,18 +698,39 @@ export async function runVmAction(
   ]);
 }
 
-export async function runArrayAction(action: "start" | "stop"): Promise<void> {
-  const desiredState = action === "start" ? "START" : "STOP";
-  await tryMutation([
-    {
-      query: "mutation ArraySetState($desiredState: ArrayStateInputState!) { array { setState(input: { desiredState: $desiredState }) { id } } }",
-      variables: { desiredState },
-    },
-    {
-      query: "mutation ArrayAction($action: String!) { arrayAction(action: $action) { __typename } }",
-      variables: { action },
-    },
-  ]);
+export class ArrayActionRejected extends Error {
+  constructor(message:string,readonly status:403|409){super(message);}
+}
+const activeArrayActions=new Set<string>();
+export async function runArrayAction(action:"start"|"stop",expectedServerId?:string):Promise<void>{
+  const server=await loadServer();
+  if(!server||(expectedServerId&&server.id!==expectedServerId))throw new ArrayActionRejected("Active server changed; reopen the array confirmation.",409);
+  if(!hasWriteScopes(server.scopes))throw new ArrayActionRejected("Server is read-only.",403);
+  if(activeArrayActions.has(server.id))throw new ArrayActionRejected("An array action is already being submitted.",409);
+  activeArrayActions.add(server.id);
+  try{
+    // The user's explicit action is the only time we re-read this state.
+    // Never mutate based on cached telemetry or an old dialog in another tab.
+    const fresh=await gqlRequest<{array?:{state?:unknown}}>("query ArrayActionState { array { state } }",{},server);
+    if(fresh.array?.state!==(action==="start"?"STOPPED":"STARTED"))throw new ArrayActionRejected("Array state changed or is unavailable; reopen the confirmation.",409);
+    const verifyProfile=async()=>{
+      const current=await loadServer();
+      if(!current||nativeProfileFingerprint(current)!==nativeProfileFingerprint(server))
+        throw new ArrayActionRejected("Active server changed; reopen the array confirmation.",409);
+    };
+    await verifyProfile();
+    const desiredState=action==="start"?"START":"STOP";
+    try{
+      await gqlRequest("mutation ArraySetState($desiredState: ArrayStateInputState!) { array { setState(input: { desiredState: $desiredState }) { id } } }",{desiredState},server);
+    }catch(error){
+      // Only a schema rejection establishes that the first mutation did not
+      // execute. Do not retry an ambiguous transport/resolver failure.
+      if(!isSchemaCompatibilityError(error))throw error;
+      await verifyProfile();
+      await gqlRequest("mutation ArrayAction($action: String!) { arrayAction(action: $action) { __typename } }",{action},server);
+    }
+    notifyTelemetryChange(server.id);
+  }finally{activeArrayActions.delete(server.id);}
 }
 
 export async function archiveNotification(notificationId: string,selectedServer?:StoredServer): Promise<void> {

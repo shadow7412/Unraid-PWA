@@ -27,6 +27,7 @@ import {
   hasWriteScopes,
   resolveServerName,
   runArrayAction,
+  ArrayActionRejected,
   runContainerAction,
   runVmAction,
   testConnection,
@@ -644,10 +645,11 @@ apiRouter.post(
       await runAuditedAction({
         action: `array:${action}`,
         target: "array",
-        run: () => runArrayAction(action),
+        run: () => runArrayAction(action,req.get("x-unraid-server-id")),
       });
       res.json({ ok: true });
     } catch (error) {
+      if(error instanceof ArrayActionRejected){res.status(error.status).json({error:error.message});return;}
       res.status(500).json({
         error: "Array action failed",
         detail: toErrorDetail(error),

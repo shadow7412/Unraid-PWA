@@ -257,3 +257,51 @@ test("storage tiles are compact and physical bays opt in to serial inventory",as
     await expect(guest.getByText("Owner access required to edit bays.")).toBeVisible();
   }finally{await other.close();}
 });
+
+test("Storage exposes only the applicable array action, with explicit safe confirmation",async ({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("unraid-pwa-update-interval-ms","2000"));
+  await mock(page);
+  await page.context().addCookies([{name:"unpwa_csrf",value:"fixture",url:page.url()}]);
+  let state="STOPPED";
+  const actions:string[]=[];
+  await page.route("**/api/array",route=>route.fulfill({json:{state,capacity:{used:"1 TB",free:"2 TB",total:"3 TB",usagePercent:33},parity:{status:"COMPLETED",progress:100,errors:0,running:false},devices:[]}}));
+  await page.route(/\/api\/array\/(start|stop)$/,route=>{
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-unraid-server-id"]).toBe("fixture");
+    expect(route.request().headers()["x-csrf-token"]).toBe("fixture");
+    const action=new URL(route.request().url()).pathname.split("/").at(-1)!;
+    actions.push(action);
+    state=action==="start"?"STARTED":"STOPPED";
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  const start=page.getByRole("button",{name:"Start array",exact:true}),stop=page.getByRole("button",{name:"Stop array",exact:true});
+  await expect(start).toBeEnabled();await expect(stop).toHaveCount(0);
+  await start.click();
+  const dialog=page.getByRole("dialog").filter({hasText:"Start array?"});
+  await expect(dialog).toBeVisible();await expect(dialog.getByRole("button",{name:"Cancel"})).toBeFocused();
+  expect(actions).toEqual([]);
+  await page.keyboard.press("Enter");await expect(dialog).toHaveCount(0);expect(actions).toEqual([]);
+  await start.click();
+  await dialog.getByRole("button",{name:"Confirm start array"}).click();
+  await expect.poll(()=>actions).toEqual(["start"]);
+  await expect(stop).toBeEnabled();await expect(start).toHaveCount(0);
+  await stop.click();
+  const stopDialog=page.getByRole("dialog").filter({hasText:"Stop array?"});
+  await expect(stopDialog).toContainText("interrupt services");
+  await stopDialog.getByRole("button",{name:"Cancel"}).click();expect(actions).toEqual(["start"]);
+  await stop.click();
+  await stopDialog.getByRole("button",{name:"Confirm stop array"}).click();
+  await expect.poll(()=>actions).toEqual(["start","stop"]);
+  await expect(start).toBeEnabled();
+  await start.click();
+  state="RECON_DISK";
+  await expect(dialog.getByRole("button",{name:"Confirm start array"})).toBeDisabled({timeout:7000});
+  await expect(dialog).toContainText("Array status or server changed");
+  await dialog.getByRole("button",{name:"Cancel"}).click();
+  await expect(start).toHaveCount(0);await expect(stop).toHaveCount(0);
+  state="UNKNOWN";
+  await expect(page.locator(".storage-overview-capacity strong")).toHaveText("UNKNOWN",{timeout:7000});
+  await expect(start).toHaveCount(0);await expect(stop).toHaveCount(0);
+  expect(actions).toEqual(["start","stop"]);
+});
