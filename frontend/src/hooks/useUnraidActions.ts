@@ -1,6 +1,6 @@
 import { useRef,useState,type Dispatch,type SetStateAction } from "react";
 import { callApi, getCsrfFromCookie, isApiAbortError } from "../api";
-import type { DockerAction, PendingAction, ServerRecord } from "../types";
+import type { DockerAction, DockerDeleteTarget, PendingAction, ServerRecord } from "../types";
 
 type ConnectionTestResponse = {
   ok: boolean;
@@ -46,25 +46,33 @@ type UseUnraidActionsInput = {
 export function useUnraidActions(input: UseUnraidActionsInput) {
   const arrayRunning=useRef(false);
   const [arrayActionRunning,setArrayActionRunning]=useState(false);
-  const dockerActionRef=useRef<{serverId:string;containerId:string;action:DockerAction}|null>(null);
+  const dockerActionRef=useRef<{serverId:string;containerId:string;action:DockerAction|"delete"}|null>(null);
   const [dockerAction,setDockerAction]=useState(dockerActionRef.current);
-  async function runDockerAction(serverId:string,containerId:string,action:DockerAction){
-    if(dockerActionRef.current||input.activeServerId!==serverId)return;
+  async function submitDockerAction(serverId:string,containerId:string,action:DockerAction|"delete",body?:{name:string;state:string}):Promise<boolean>{
+    if(dockerActionRef.current||input.activeServerId!==serverId)return false;
     const operation={serverId,containerId,action};
     dockerActionRef.current=operation;setDockerAction(operation);
     input.setMessage("");input.setMessageVariant(undefined);
     try{
       await callApi(`/api/docker/${encodeURIComponent(containerId)}/${action}`,{
         method:"POST",headers:{"x-csrf-token":getCsrfFromCookie()??"","x-unraid-server-id":serverId},
+        ...(body?{body:JSON.stringify(body)}:{}),
       });
-      input.setMessage(`Container ${action} requested.`);input.setMessageVariant("success");
+      input.setMessage(action==="delete"?"Container deleted.":`Container ${action} requested.`);input.setMessageVariant("success");return true;
     }catch(error){
       input.setMessage(error instanceof Error?error.message:"Container action failed.");
-      input.setMessageVariant("error");
+      input.setMessageVariant("error");return false;
     }finally{
       input.setReloadNonce(current=>current+1);
       dockerActionRef.current=null;setDockerAction(null);
     }
+  }
+  function runDockerAction(serverId:string,containerId:string,action:DockerAction){
+    return submitDockerAction(serverId,containerId,action);
+  }
+  function runDockerDelete(target:DockerDeleteTarget){
+    input.setPendingAction(null);
+    return submitDockerAction(target.serverId,target.id,"delete",{name:target.name,state:target.state});
   }
   async function runSetupConnectionTest(): Promise<{ scopes: string[]; missingScopes: string[] } | null> {
     const test = await callApi<ConnectionTestResponse>("/api/servers/test", {
@@ -163,7 +171,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
   }
 
   async function runAction() {
-    if (!input.pendingAction) {
+    if (!input.pendingAction || input.pendingAction.target==="docker-delete") {
       return;
     }
 
@@ -365,7 +373,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
     handleTestConnection,
     runAction,
     arrayActionRunning,
-    dockerAction,runDockerAction,
+    dockerAction,runDockerAction,runDockerDelete,
     activateServer,
     renameServerById,
     setServerTrustSelfSigned,

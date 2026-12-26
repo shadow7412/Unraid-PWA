@@ -415,6 +415,10 @@ export function mapDocker(data: unknown, organizer?: unknown): DockerResponse {
       item.labels && typeof item.labels === "object" && !Array.isArray(item.labels)
         ? (item.labels as Record<string, unknown>)
         : {};
+    // Only surface the actual Compose project label, not the rest of the
+    // container labels or a project guessed from its name/image.
+    const project = labels["com.docker.compose.project"];
+    const composeProject = typeof project === "string" && project.trim() ? project : undefined;
     const endpoint = toStringValue(
       item.webUiUrl,
       toStringValue(item.endpoint, toStringValue(labels["net.unraid.docker.webui"], "-")),
@@ -434,6 +438,7 @@ export function mapDocker(data: unknown, organizer?: unknown): DockerResponse {
       autoStart: typeof item.autoStart === "boolean" ? item.autoStart : null,
       stateLabel,
       status,
+      ...(composeProject ? { composeProject } : {}),
     };
   });
   const running = containers.filter((item) => item.status === "running").length;

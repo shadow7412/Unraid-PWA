@@ -166,7 +166,7 @@ export type ArrayData = {
 };
 
 export type DockerOrganizerNode =
-  | { type: "folder"; id: string; name: string; iconUrl?: string; children: DockerOrganizerNode[] }
+  | { type: "folder"; id: string; name: string; iconUrl?: string; source?: "compose"; children: DockerOrganizerNode[] }
   | { type: "container"; containerId: string };
 
 export type DockerData = {
@@ -188,6 +188,7 @@ export type DockerData = {
     autoStart: boolean | null;
     stateLabel: string;
     status: "running" | "stopped" | "unknown";
+    composeProject?: string;
     updateStatus?: "UP_TO_DATE" | "UPDATE_AVAILABLE" | "REBUILD_READY";
   }>;
 };
@@ -235,7 +236,9 @@ export type DockerAction = "start" | "stop" | "restart";
 export type VmAction = "start" | "stop" | "pause" | "resume" | "forceStop" | "reboot" | "reset";
 export type ArrayAction = "start" | "stop";
 
+export type DockerDeleteTarget = { target:"docker-delete"; id:string; name:string; state:"RUNNING"|"EXITED"|"PAUSED"; serverId:string; profileKey:string };
 export type PendingAction =
+  | DockerDeleteTarget
   | { target: "docker"; id: string; action: DockerAction }
   | { target: "vm"; id: string; action: VmAction }
   | { target: "array"; action: ArrayAction; serverId:string; profileKey:string };

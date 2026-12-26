@@ -29,6 +29,7 @@ import {
   runArrayAction,
   ArrayActionRejected,
   runContainerAction,
+  deleteContainer,DockerDeleteRejected,isFullDockerId,DELETE_DOCKER_STATES,
   runVmAction,
   testConnection,
 } from "../services/unraidClient.js";
@@ -557,6 +558,25 @@ apiRouter.post(
     }
   },
 );
+
+// Destructive action stays separate from ordinary lifecycle actions.
+apiRouter.post("/docker/:id/delete",requireCsrf,writeRateLimit,async(req,res)=>{
+  const id=parseResourceId(req.params.id,"Container id");
+  const server=parseServerId(req.get("x-unraid-server-id"));
+  const {name,state}=req.body??{};
+  if(!id.ok||!isFullDockerId(id.value)||!server.ok||typeof name!=="string"||!name||
+    typeof state!=="string"||!DELETE_DOCKER_STATES.some(value=>value===state)){
+    respondBadRequest(res,"Exact confirmed container identity, state and server are required.");return;
+  }
+  try{
+    await runAuditedAction({action:"docker:delete",target:id.value,run:()=>deleteContainer(id.value,name,state,server.value)});
+    res.json({ok:true});
+  }catch(error){
+    res.status(error instanceof DockerDeleteRejected?error.status:500).json({
+      error:"Container deletion failed",detail:toErrorDetail(error),
+    });
+  }
+});
 
 apiRouter.post(
   "/docker/:id/:action",

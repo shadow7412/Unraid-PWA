@@ -18,6 +18,7 @@ import { SetupForm } from "./components/app/SetupForm";
 import { SharesTab } from "./components/app/SharesTab";
 import { VmDetailsDialog } from "./components/app/VmDetailsDialog";
 import { VmsTab } from "./components/app/VmsTab";
+import { dockerDeleteTarget,hasDockerDeleteScopes } from "./lib/ui";
 import { arrayActionForState } from "./lib/arrayAction";
 import { useUnraidAppController } from "./hooks/useUnraidAppController";
 
@@ -79,6 +80,13 @@ export default function App() {
   const arrayConfirmationValid=!!pendingArray&&app.tab==="array"&&dataWrite&&
     app.activeServerId===pendingArray.serverId&&app.profileKey===pendingArray.profileKey&&
     arrayActionForState(app.arrayData?.state)===pendingArray.action;
+  const pendingDelete=app.pendingAction?.target==="docker-delete"?app.pendingAction:null;
+  const currentDelete=dockerDeleteTarget(selectedDocker??undefined,app.activeServerId,app.profileKey);
+  const canDelete=!!currentDelete&&app.tab==="docker"&&dataWrite&&
+    app.docker?.serverId===app.activeServerId&&!app.docker.inventoryStale&&hasDockerDeleteScopes(app.scopeInfo)&&!app.dockerAction;
+  const deleteConfirmationValid=canDelete&&!!pendingDelete&&!!currentDelete&&
+    pendingDelete.id===currentDelete.id&&pendingDelete.name===currentDelete.name&&pendingDelete.state===currentDelete.state&&
+    pendingDelete.serverId===currentDelete.serverId&&pendingDelete.profileKey===currentDelete.profileKey;
   const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
   const desktopRibbon=desktop&&app.setupDone&&!app.addServerOpen;
   const navigation=app.setupDone&&!app.addServerOpen
@@ -222,6 +230,8 @@ export default function App() {
             nativeConsoleEnabled={terminalVerified && dataWrite && app.docker?.serverId === app.activeServerId}
             canWriteControls={dataWrite&&app.docker?.serverId===app.activeServerId&&!app.docker?.inventoryStale}
             actionBusy={Boolean(app.dockerAction)}
+            canDelete={canDelete}
+            onRequestDelete={()=>{if(canDelete&&currentDelete)app.setPendingAction(currentDelete);}}
             pendingAction={app.dockerAction?.containerId===selectedDocker.id&&app.dockerAction.serverId===app.activeServerId?app.dockerAction.action:null}
             onClose={() => app.setDockerInfoOpenId(null)}
             onRequestAction={(action) => {
@@ -309,23 +319,34 @@ export default function App() {
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}
-          title={pendingArray?(pendingArray.action==="start"?"Start array?":"Stop array?"):"Confirm action"}
-          confirmLabel={pendingArray?(pendingArray.action==="start"?"Confirm start array":"Confirm stop array"):undefined}
-          confirmDisabled={!!pendingArray&&(!arrayConfirmationValid||app.arrayActionRunning)}
-          cancelDefault={!!pendingArray}
+          title={pendingDelete?`Delete ${pendingDelete.name}?`:pendingArray?(pendingArray.action==="start"?"Start array?":"Stop array?"):"Confirm action"}
+          confirmLabel={pendingDelete?"Confirm delete":pendingArray?(pendingArray.action==="start"?"Confirm start array":"Confirm stop array"):undefined}
+          confirmDisabled={pendingDelete?!deleteConfirmationValid:!!pendingArray&&(!arrayConfirmationValid||app.arrayActionRunning)}
+          cancelDefault={!!pendingArray||!!pendingDelete}
+          destructive={!!pendingDelete}
           message={
-            app.pendingAction
+            pendingDelete
+              ? !deleteConfirmationValid?"Container status, identity or server changed. Cancel and reopen its details before deleting.":`Permanently delete ${pendingDelete.name}? A running or paused container will be forcibly stopped. Its writable container layer will be deleted; its image, volumes, appdata and template are retained.`
+              : app.pendingAction
               ? app.pendingAction.target === "docker"
                 ? `Do you want to ${app.pendingAction.action} container ${app.pendingAction.id}?`
                 : app.pendingAction.target === "vm"
                   ? `Do you want to ${app.pendingAction.action} VM ${app.pendingAction.id}?`
-                  : !arrayConfirmationValid?"Array status or server changed. Cancel and check the current state before trying again.":
+                  : app.pendingAction.target==="docker-delete"?"":!arrayConfirmationValid?"Array status or server changed. Cancel and check the current state before trying again.":
                     app.pendingAction.action==="start"?"Start the array on the selected server?":
                     "Stop the array on the selected server? This can interrupt services using its disks."
               : ""
           }
           onCancel={() => app.setPendingAction(null)}
           onConfirm={() => {
+            if(pendingDelete){
+              if(!deleteConfirmationValid)return;
+              const target=pendingDelete;
+              void app.runDockerDelete(target).then(ok=>{
+                if(ok)app.setDockerInfoOpenId(current=>current===target.id?null:current);
+              });
+              return;
+            }
             if(pendingArray&&!arrayConfirmationValid){app.setPendingAction(null);return;}
             if(app.pendingAction?.target==="docker"&&(!dataWrite||app.docker?.inventoryStale)){app.setPendingAction(null);return;}
             void app.runAction();
