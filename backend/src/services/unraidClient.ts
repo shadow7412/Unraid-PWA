@@ -10,7 +10,8 @@ import type {
   UnassignedDevices,
 } from "../types/api.js";
 import { mapArray, mapDocker, mapVms } from "./mappers.js";
-import { withLegacyFolderView } from "./legacyFolderView.js";
+import { fetchOwnerFolderView,readOwnerFolderView } from "./ownerFolderView.js";
+import { applyLegacyFolders,withLegacyFolderView } from "./legacyFolderView.js";
 import { readUnassignedDevices,mapUnassigned } from "./nativeDashboard.js";
 
 type GqlPayload<T> = { data?: T; errors?: Array<{ message: string }> };
@@ -478,17 +479,21 @@ async function refreshDocker(server:StoredServer,state:DockerCache,interval:numb
   }catch{state.failed=true;state.failures++;state.retryAt=Date.now()+Math.min(60_000,interval*2**state.failures);}
   finally{state.refreshing=false;}
 }
-export function readProgressiveDocker(server:StoredServer,intervalMs:unknown){
+export function readProgressiveDocker(server:StoredServer,intervalMs:unknown,ownerCookie?:string){
   const n=Number(intervalMs);const interval=Number.isFinite(n)&&n>0?Math.min(30_000,Math.max(2_000,n)):5_000;
   const state=dockerCache(server),now=Date.now();
   if(!state.refreshing&&now>=state.retryAt&&(state.updatedAt===null||now-state.updatedAt>=interval)){
     state.refreshing=true;void refreshDocker(server,state,interval);
   }
   const stale=state.failed||(state.updatedAt!==null&&now-state.updatedAt>interval+REQUEST_TIMEOUT_MS);
-  return {docker:state.mapped,refreshing:state.refreshing,updatedAt:state.updatedAt,stale,
-    organizerRefreshing:state.organizerAttemptedAt===null||state.organizerPending!==null};
+  // Owner-only SSH-derived metadata is overlaid for this exact authenticated
+  // session, never added to the shared GraphQL inventory cache.
+  const owner=state.mapped?.organizerSource==="flat"?readOwnerFolderView(server,ownerCookie):{value:null,refreshing:false};
+  const docker=state.mapped&&owner.value?applyLegacyFolders(state.mapped,state.raw,owner.value):state.mapped;
+  return {docker,refreshing:state.refreshing||owner.refreshing,updatedAt:state.updatedAt,stale,
+    organizerRefreshing:state.organizerAttemptedAt===null||state.organizerPending!==null||owner.refreshing};
 }
-export async function fetchDocker():Promise<DockerResponse>{
+export async function fetchDocker(ownerCookie?:string):Promise<DockerResponse>{
   const server=await loadServer();
   if(!server)throw Error("Server not configured yet.");
   const state=dockerCache(server);
@@ -496,7 +501,13 @@ export async function fetchDocker():Promise<DockerResponse>{
   // Explicit complete reads (including folder-action authorization) validate
   // current metadata. A stale grouping must never authorize a write.
   const organizer=await readDockerOrganizer(server,state);
-  const mapped=await groupDocker(server,raw,organizer);
+  let mapped:DockerResponse=await groupDocker(server,raw,organizer);
+  // Whole-folder writes always recheck current owner-authenticated metadata,
+  // not a browser response or cached layout.
+  if(mapped.organizerSource==="flat"){
+    const owner=await fetchOwnerFolderView(server,ownerCookie);
+    if(owner)mapped=applyLegacyFolders(mapped,raw,owner);
+  }
   const current=await loadServer();
   if(!current||nativeProfileFingerprint(current)!==state.fingerprint||dockerCaches.get(server.id)!==state)throw Error("Active server changed");
   rememberIcons(state,mapped);

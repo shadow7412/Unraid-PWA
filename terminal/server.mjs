@@ -105,6 +105,51 @@ function openShell(client, target, callback) {
   client.exec("docker -H unix:///var/run/docker.sock exec -it " + target.id + " " + target.shell, { pty }, callback);
 }
 
+// Reuse the already authorized, verified SSH profile. No path, command,
+// arguments, key, or host can be supplied by the caller.
+const FOLDER_VIEW_READ="cat -- /boot/config/plugins/folder.view/docker.json";
+function readFolderView(profile,newClient){
+  return new Promise((resolve,reject)=>{
+    const client=newClient();let channel,done=false,size=0;const chunks=[];
+    const finish=(value,error)=>{
+      if(done)return;done=true;clearTimeout(timer);channel?.close();client.end();
+      error?reject(error):resolve(value);
+    };
+    const timer=setTimeout(()=>finish(null,Error("Folder metadata unavailable")),profile.ssh.readyTimeout??15_000);
+    client.on("error",()=>finish(null,Error("Folder metadata unavailable")));
+    client.on("close",()=>finish(null,Error("Folder metadata unavailable")));
+    client.on("ready",()=>client.exec(FOLDER_VIEW_READ,(error,stream)=>{
+      if(done){stream?.close();return;}
+      if(error){finish(null,error);return;}
+      channel=stream;
+      stream.on("data",chunk=>{
+        size+=chunk.length;
+        // Reuse the broker's existing bounded output safety threshold. A
+        // configuration file must not accumulate unbounded SSH data.
+        if(size>MAX_PENDING){finish(null,Error("Invalid folder metadata"));return;}
+        chunks.push(chunk);
+      });
+      stream.on("error",()=>finish(null,Error("Folder metadata unavailable")));
+      stream.on("close",code=>{
+        if(code!==0){finish(null,null);return;}
+        try{
+          const raw=JSON.parse(Buffer.concat(chunks).toString());
+          if(!raw||typeof raw!=="object"||Array.isArray(raw)){finish(null,null);return;}
+          const groups=Object.fromEntries(Object.entries(raw).flatMap(([id,entry])=>{
+            if(!entry||typeof entry!=="object"||typeof entry.name!=="string"||!Array.isArray(entry.containers))return [];
+            // Only fields required to render and resolve groups, not plugin
+            // settings, actions, unrelated host files, or credentials.
+            return [[id,{name:entry.name,icon:typeof entry.icon==="string"?entry.icon:"",
+              regex:typeof entry.regex==="string"?entry.regex:"",containers:entry.containers.filter(x=>typeof x==="string")}]];
+          }));
+          finish(groups,null);
+        }catch{finish(null,null);}
+      });
+    }));
+    try{client.connect(profile.ssh);}catch(error){finish(null,error);}
+  });
+}
+
 export function createTerminalServer(cfg, deps = {}) {
   const auth = deps.authorize || ((who, resource, method) => verifyAuthelia(cfg, who, fetch, resource, method));
   const store = deps.store || new SshSettingsStore(cfg.storageFile, cfg.storageKey);
@@ -113,6 +158,7 @@ export function createTerminalServer(cfg, deps = {}) {
   const shell = deps.shell || openShell;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
   const sessions = new Map();
+  const folderReads=new Map();
   const closeServerSessions = id => { for (const [finish, serverId] of sessions) if(serverId===id) finish(1008,"SSH settings changed"); };
   const server = http.createServer(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -122,12 +168,34 @@ export function createTerminalServer(cfg, deps = {}) {
     try { url = new URL(req.url, cfg.origin); } catch { res.writeHead(400).end(); return; }
     const status = url.pathname === PREFIX + "/status";
     const settings = url.pathname === PREFIX + "/settings";
+    const folders=url.pathname===PREFIX+"/folder-view";
     const write = settings && ["PUT","DELETE"].includes(req.method);
-    if (!(status || settings) || !(req.method==="GET"||write)) {res.writeHead(404).end();return;}
+    if (!(status || settings || folders) || !(req.method==="GET"||write)) {res.writeHead(404).end();return;}
     const who = identity(req,cfg,write);
     if (!who || !(await auth(who,url.pathname,req.method))) {res.writeHead(403).end();return;}
     const id=url.searchParams.get("server");
     if (!validServerId(id) || [...url.searchParams.keys()].length!==1) {json(400, {error:"Invalid server identity"});return;}
+    if(folders){
+      const profile=store.profile(id);
+      // Host access must already be explicitly enabled for this exact profile.
+      if(!profile?.allowHost){json(403,{error:"Folder metadata unavailable"});return;}
+      try{
+        const key=id+":"+profile.revision;
+        let pending=folderReads.get(key);
+        if(!pending){
+          pending=readFolderView(profile,newClient);
+          folderReads.set(key,pending);
+          void pending.finally(()=>{if(folderReads.get(key)===pending)folderReads.delete(key);}).catch(()=>undefined);
+        }
+        const metadata=await pending;
+        // SSH settings could have been revoked/replaced in flight.
+        const current=store.profile(id);
+        if(!current?.allowHost||current.revision!==profile.revision){json(403,{error:"Folder metadata unavailable"});return;}
+        if(metadata===null){json(404,{error:"Folder metadata unavailable"});return;}
+        json(200,{serverId:id,folders:metadata});
+      }catch{json(502,{error:"Folder metadata unavailable"});}
+      return;
+    }
     if (status) {
       const profile=store.profile(id);
       json(200,{container:!!profile,host:profile?.allowHost===true});return;

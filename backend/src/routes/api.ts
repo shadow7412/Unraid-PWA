@@ -1,3 +1,4 @@
+import {ownerFolderCookie} from "../services/ownerFolderView.js";
 import { Router, type Request, type Response } from "express";
 import { requireCsrf } from "../middleware/csrf.js";
 import { writeRateLimit } from "../middleware/writeRateLimit.js";
@@ -404,9 +405,9 @@ apiRouter.get("/docker", async (req, res) => {
       const server=await loadServer();
       if(!server||req.get("x-unraid-server-id")!==server.id){res.status(409).json({error:"Active server changed"});return;}
       res.setHeader("Cache-Control","no-store");
-      res.json(readProgressiveDocker(server,req.get("x-unraid-docker-interval")));return;
+      res.json(readProgressiveDocker(server,req.get("x-unraid-docker-interval"),ownerFolderCookie(req)));return;
     }
-    await scopedRead(req,res,fetchDocker);
+    await scopedRead(req,res,()=>fetchDocker(ownerFolderCookie(req)));
   } catch (error) {
     res.status(500).json({
       error: "Docker fetch failed",

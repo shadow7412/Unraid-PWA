@@ -96,6 +96,40 @@ it("progressive Docker paints real inventory and exact mounted folders before na
     await until(async()=>!(await snapshot(b.id)).refreshing);
     const fresh=await snapshot(b.id);assert.equal(fresh.docker.organizerSource,"native");assert.equal(fresh.docker.containers[0].name,"foreign");
     assert.equal((await icon()).status,404);
+    // No owner-derived groups flow into the shared per-profile snapshot. The
+    // real route forwards the caller cookie only to the fixed broker origin,
+    // then overlays the result for that exact session.
+    delete process.env.UNRAID_BFF_FOLDER_VIEW_FILE;
+    process.env.UNRAID_BFF_TERMINAL_ORIGIN="https://fixture-pwa.example.test";
+    process.env.UNRAID_BFF_TRUST_PROXY="true";
+    const realFetch=globalThis.fetch;
+    let brokerReads=0,guestReads=0;
+    t.mock.method(globalThis,"fetch",async(input:RequestInfo|URL,options?:RequestInit)=>{
+      const url=new URL(String(input));
+      if(url.origin!==process.env.UNRAID_BFF_TERMINAL_ORIGIN)return realFetch(input,options);
+      assert.equal(url.pathname,"/terminal-api/folder-view");
+      assert.equal(url.searchParams.get("server"),a.id);
+      const cookie=new Headers(options?.headers).get("cookie");
+      if(cookie!=="session=owner"){guestReads++;return new Response(null,{status:403});}
+      brokerReads++;
+      return new Response(JSON.stringify({serverId:a.id,folders:{owner:{name:"Owner folder",containers:["alpha"],icon:"https://example.invalid/owner.png",regex:""}}}),{status:200});
+    });
+    await setActiveServer(a.id);now+=35_000;
+    const ownerSnapshot=async(cookie:string)=>{
+      const r=await realFetch(origin+"/api/docker",{headers:{"x-unraid-server-id":a.id,"x-unraid-docker-progressive":"1","x-unraid-docker-interval":"2000","x-forwarded-host":"fixture-pwa.example.test",cookie}});
+      return r.json();
+    };
+    await ownerSnapshot("session=owner");
+    await until(async()=>{const r=await ownerSnapshot("session=owner");return r.docker?.organizer?.some((g:{name?:string})=>g.name==="Owner folder")&&!r.refreshing;});
+    const guest=await ownerSnapshot("session=guest");
+    assert.equal(guest.docker.organizerSource,"flat");
+    await until(async()=>!(await ownerSnapshot("session=guest")).refreshing);
+    assert.equal((await ownerSnapshot("session=guest")).docker.organizerSource,"flat");
+    assert.equal(brokerReads,1);assert.equal(guestReads,1);
+    const authoritative=await realFetch(origin+"/api/docker",{headers:{"x-forwarded-host":"fixture-pwa.example.test",cookie:"session=owner","x-unraid-server-id":a.id}});
+    assert.equal(authoritative.status,200);
+    assert.equal((await authoritative.json()).organizer[0].name,"Owner folder");
+    assert.equal(brokerReads,2); // authoritative folder action must re-read
     assert.equal(ops.some(x=>x==="DockerIconMeta"),false);
   }finally{
     unblock();

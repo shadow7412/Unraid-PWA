@@ -101,6 +101,15 @@ export async function withLegacyFolderView(
 
   try {
     const legacy = JSON.parse(await readFile(file, "utf8"));
+    return applyLegacyFolders(mapped,raw,legacy);
+  } catch { /* Missing/malformed configuration must never hide live containers. */ }
+  return { ...mapped, organizerSource: "flat" };
+}
+
+
+export function applyLegacyFolders(mapped:DockerResponse,raw:unknown,value:unknown):DockerResponse {
+  // Native layout takes precedence, then actual legacy plugin metadata.
+  if(mapped.organizer?.some(node=>node.type==="folder"))return mapped;
     const data = object(raw) ? raw : {};
     const docker = object(data.docker) ? data.docker : {};
     const source = data.containers ?? data.dockerContainers ?? docker.containers;
@@ -110,8 +119,7 @@ export async function withLegacyFolderView(
         labels.set(row.id, row.labels["folder.view"]);
       }
     }
-    const organizer = mapLegacyFolderView(legacy, mapped.containers.map(c => ({ id: c.id, name: c.name, label: labels.get(c.id) })));
+    const organizer = mapLegacyFolderView(value, mapped.containers.map(c => ({ id: c.id, name: c.name, label: labels.get(c.id) })));
     if (organizer) return { ...mapped, organizer, organizerSource: "legacy" };
-  } catch { /* Missing/malformed configuration must never hide live containers. */ }
-  return { ...mapped, organizerSource: "flat" };
+  return {...mapped,organizerSource:"flat"};
 }
