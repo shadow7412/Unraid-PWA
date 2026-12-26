@@ -220,3 +220,31 @@ from dashboard polls; mount status and filesystem usage are not invented.
 These read-only sources do not grant any plugin administrative access.
 If a mounted file is atomically replaced, remount its current inode or use
 a read-only directory mount as appropriate.
+
+### Shared live telemetry transport
+
+Current clients open a same-origin read-only WebSocket at
+`/api/telemetry/ws`. The existing authenticated, CSRF-protected API issues a
+short-lived one-use upgrade token. This is a transport binding, not a new
+account or login. The socket is renewed by the existing authenticated
+configuration-status request, and expires after two missed status cycles.
+An active profile or credential change closes stale sockets. Configure the
+PWA's existing HTTPS reverse proxy to preserve the actual public Host and
+Origin, apply the same Authelia authorization as the ordinary API, forward
+Upgrade and Connection on this one path, and keep the BFF private. No terminal
+socket, root key, new host access or Docker socket is involved. The HTTP API
+remains compatible for older installations or disabled WebSocket proxies.
+
+A single demand-driven scheduler per authorized profile computes the union
+of currently subscribed views and logical CPU expansion. Actual cached samples
+are sent immediately with their original time; native completions send changed-
+field deltas to interested clients (unchanged static artwork is not retransmitted). Only active clients schedule native work, and the last
+disconnect stops scheduling. Restarting the BFF starts with an empty in-memory
+cache, not invented or persisted telemetry. Static board, case and GPU details
+refresh infrequently during use; dynamic totals, inventory and parity use the
+existing active cadence. The previously broad hardware query is now basic
+identity plus independent optional resolver samples. At most one optional
+native read and one ordinary native read can be in flight per profile; an
+optional timeout cannot hold the ordinary native lane or back off otherwise
+healthy data. Failed optional fields retry less often and unavailable fields
+remain explicitly unavailable.

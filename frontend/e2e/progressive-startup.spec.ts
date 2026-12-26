@@ -308,3 +308,42 @@ test("real same-profile unavailable replacement clears only its section; profile
   await expect(page.getByText("Fixture notification",{exact:true})).toHaveCount(0);
   await expect(page.locator(".dashboard-card-age[data-state=unsampled]").first()).toHaveText("Unavailable");
 });
+
+
+test("WebSocket telemetry paints server pushes without browser data polling; changing view closes subscription and failure falls back",async({page,context,baseURL})=>{
+  const base=new URL(baseURL??"http://localhost:5173");
+  await context.addCookies([{name:"unpwa_csrf",value:"fixture-csrf",domain:base.hostname,path:"/"}]);
+  const calls=await fixture(page,{snapshot:()=>dashboardSnapshot({...identity,...totals})});
+  let selected="overview",opens=0,closed=0;
+  const requested:string[]=[];
+  await page.route("**/api/telemetry/ticket",async route=>{
+    const payload=route.request().postDataJSON();
+    expect(route.request().headers()["x-csrf-token"]).toBe("fixture-csrf");
+    expect(payload.serverId).toBe(server.id);
+    selected=payload.view;requested.push(selected);
+    await route.fulfill({json:{ticket:"synthetic-ticket-"+requested.length}});
+  });
+  let current:import("@playwright/test").WebSocketRoute|undefined;
+  await page.routeWebSocket("**/api/telemetry/ws",ws=>{
+    const view=selected;opens++;current=ws;ws.onClose(()=>closed++);
+    ws.send(JSON.stringify({type:"session",id:"fixture-session-"+opens}));
+    if(view==="overview")ws.send(JSON.stringify({type:"snapshot",serverId:server.id,view,value:partial(identity,["identity"])}));
+    else if(view==="docker")ws.send(JSON.stringify({type:"snapshot",serverId:server.id,view,value:{docker:{serverId:server.id,summary:{running:1,stopped:0},containers:[{id:"c",name:"Socket fixture",image:"fixture/app",status:"running",stateLabel:"RUNNING",iconUrl:"",network:"bridge",endpoint:"-",ports:"-",createdAt:"-",autoStart:null}],organizer:null},refreshing:false,stale:false,organizerRefreshing:false,updatedAt:Date.now()}}));
+  });
+  await page.goto("/");
+  await expect(page.getByText("Unraid OS 7.4.1")).toBeVisible();
+  await expect.poll(()=>opens).toBe(1);
+  current!.send(JSON.stringify({type:"snapshot",serverId:server.id,view:"overview",value:dashboardSnapshot({...identity,...totals})}));
+  await expect(page.getByText("31%",{exact:true})).toBeVisible();
+  current!.send(JSON.stringify({type:"delta",serverId:server.id,view:"overview",patch:[{path:["overview","cpuPercent"],value:42},{path:["sections","totals","updatedAt"],value:Date.now()}]}));
+  await expect(page.getByText("42%",{exact:true})).toBeVisible();
+  expect(calls.some(x=>x.startsWith("/api/overview"))).toBe(false);
+  await page.getByRole("button",{name:"Docker",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Socket fixture"})).toBeVisible();
+  await expect.poll(()=>closed).toBeGreaterThanOrEqual(1);
+  expect(requested).toEqual(["overview","docker"]);
+  expect(calls).not.toContain("/api/docker");
+  current!.close({code:1011,reason:"fixture outage"});
+  await expect.poll(()=>calls.includes("/api/docker")).toBe(true);
+  await expect(page.getByText("Docker Overview")).toBeVisible();
+});

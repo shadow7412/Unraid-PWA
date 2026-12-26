@@ -1,3 +1,4 @@
+import { notifyTelemetryChange } from "./telemetryEvents.js";
 import { gqlRequest, isSchemaCompatibilityError, nativeProfileFingerprint } from "./unraidClient.js";
 import type { StoredServer } from "./secretStore.js";
 import { mapDocker, mapOverview, mapVms } from "./mappers.js";
@@ -7,6 +8,8 @@ import { mapNativeDashboard,readDiskLocation } from "./nativeDashboard.js";
 // already refreshed every 30 seconds. Use those cadences for server coalescing.
 const DETAILS_INTERVAL=30_000;
 const MAX_BACKOFF=60_000;
+const STATIC_INTERVAL=600_000; // hardware identity/artwork/layout changes infrequently
+const OPTIONAL_RETRY=300_000; // avoid hammering a repeatedly failing 15s resolver
 export function normalizeOverviewInterval(value:unknown):number {
   const n=typeof value==="string"&&value.trim()?Number(value):typeof value==="number"?value:NaN;
   return Number.isFinite(n)?Math.min(30_000,Math.max(2_000,Math.round(n))):5_000;
@@ -26,10 +29,14 @@ const SECTION_QUERIES = {
   ],
   cores:["query DashboardLogicalCpus { metrics { cpu { cpus { percentTotal } } } }"],
   hardware:[
-    "query DashboardHardware { info { time display { case { base64 } } system { manufacturer model version } os { distro platform kernel hostname uptime arch uefi } baseboard { manufacturer model version memSlots memMax } cpu { brand cores threads speed socket speedmin speedmax packages { totalPower temp } } primaryNetwork { name } networkInterfaces { name description speed duplex mtu internal virtual operstate ipv4Addresses { address } } devices { gpu { id type vendorname productid } } } }",
-    "query DashboardHardwareCompatible { info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } }",
+    "query DashboardHardware { info { time cpu { brand cores threads speed } os { distro platform kernel hostname uptime } baseboard { manufacturer model } } }",
     "query DashboardHardwareFallback { info { time cpu { brand cores threads speed } os { distro kernel hostname uptime } } }",
   ],
+  board:["query DashboardBoard { info { system { manufacturer model version } os { arch uefi } baseboard { version memSlots memMax } cpu { socket speedmin speedmax } } }"],
+  case:["query DashboardCase { info { display { case { base64 } } } }"],
+  interfaces:["query DashboardInterfaces { info { primaryNetwork { name } networkInterfaces { name description speed duplex mtu internal virtual operstate ipv4Addresses { address } } } }"],
+  gpu:["query DashboardGpu { info { devices { gpu { id type vendorname productid } } } }"],
+  package:["query DashboardCpuPackage { info { cpu { packages { totalPower temp } } } }"],
   network:["query DashboardAccessUrls { network { accessUrls { type name ipv4 ipv6 } } }"],
   notifications:["query DashboardNotifications { notifications { overview { unread { info warning alert total } } warningsAndAlerts { id title importance timestamp description } } }",
     "query DashboardNotificationsCompatible { notifications { overview { unread { info warning alert total } } list(filter: { type: UNREAD, offset: 0, limit: 25 }) { id title importance timestamp description } } }",
@@ -46,19 +53,22 @@ type SectionState="loading"|"ready"|"stale"|"unavailable";
 type Raw=Record<string,unknown>;
 const object=(value:unknown):Raw=>value&&typeof value==="object"&&!Array.isArray(value)?value as Raw:{};
 type Entry={data:Raw|null;updatedAt:number|null;attemptedAt:number|null;retryAt:number;failed:boolean;variant:number|null;generation:number;dirty:boolean};
-type ProfileCache={fingerprint:string;sections:Record<Section,Entry>;refreshing:boolean;nextAllowedAt:number;transportFailures:number;locations:Awaited<ReturnType<typeof readDiskLocation>>;rendered:{overview:ReturnType<typeof buildOverview>}|null;compatibleRendered:{mask:string;overview:ReturnType<typeof buildOverview>}|null};
-const ORDER:Section[]=["identity","totals","storage","cores","notifications","power","docker","vms","network","users","hardware"];
+type ProfileCache={fingerprint:string;sections:Record<Section,Entry>;refreshing:boolean;optionalRefreshing:boolean;nextAllowedAt:number;transportFailures:number;locations:Awaited<ReturnType<typeof readDiskLocation>>;rendered:{overview:ReturnType<typeof buildOverview>}|null;compatibleRendered:{mask:string;overview:ReturnType<typeof buildOverview>}|null};
+const ORDER:Section[]=["identity","totals","storage","cores","notifications","power","docker","vms","network","users","hardware","board","case","interfaces","gpu","package"];
+const OPTIONAL:ReadonlySet<Section>=new Set(["hardware","board","case","interfaces","gpu","package"]);
+const STATIC:ReadonlySet<Section>=new Set(["board","case","gpu"]);
 const profiles=new Map<string,ProfileCache>();
 function entry():Entry{return{data:null,updatedAt:null,attemptedAt:null,retryAt:0,failed:false,variant:null,generation:0,dirty:false};}
 function profileCache(server:StoredServer):ProfileCache {
   const fingerprint=nativeProfileFingerprint(server);
   const prior=profiles.get(server.id);
   if(prior?.fingerprint===fingerprint)return prior;
-  const result:ProfileCache={fingerprint,sections:Object.fromEntries(ORDER.map(section=>[section,entry()])) as Record<Section,Entry>,refreshing:false,nextAllowedAt:0,transportFailures:0,locations:null,rendered:null,compatibleRendered:null};
+  const result:ProfileCache={fingerprint,sections:Object.fromEntries(ORDER.map(section=>[section,entry()])) as Record<Section,Entry>,refreshing:false,optionalRefreshing:false,nextAllowedAt:0,transportFailures:0,locations:null,rendered:null,compatibleRendered:null};
   profiles.set(server.id,result);
   return result;
 }
 function delay(section:Section,interval:number,cache:ProfileCache):number{
+  if(STATIC.has(section))return STATIC_INTERVAL;
   if(section==="totals"||section==="cores")return interval;
   if(section==="storage"&&object(object(cache.sections.storage.data?.array).parityCheckStatus).running===true)return interval;
   return DETAILS_INTERVAL;
@@ -73,7 +83,7 @@ function validSection(section:Section,value:Raw):boolean {
     case "totals":return Object.keys(object(value.metrics)).length>0;
     case "cores":return Array.isArray(object(object(value.metrics).cpu).cpus);
     case "storage":return Object.keys(object(value.array)).length>0;
-    case "hardware":return Object.keys(object(value.info)).length>0;
+    case "hardware":case "board":case "case":case "interfaces":case "gpu":case "package":return Object.keys(object(value.info)).length>0;
     case "network":return Array.isArray(object(value.network).accessUrls);
     case "notifications":return Object.keys(object(value.notifications)).length>0;
     case "power":return Array.isArray(value.upsDevices);
@@ -91,7 +101,7 @@ async function querySection(server:StoredServer,section:Section,state:Entry):Pro
   let lastError:unknown;
   for(const index of variants){
     try {
-      const raw=object(await gqlRequest<unknown>(queries[index],{},server));
+      const raw=object(await gqlRequest<unknown>(queries[index],{},server,OPTIONAL.has(section)));
       if(!validSection(section,raw))throw new Error("Section unavailable");
       state.variant=index;return raw;
     } catch(error){
@@ -101,7 +111,7 @@ async function querySection(server:StoredServer,section:Section,state:Entry):Pro
   }
   throw lastError;
 }
-async function refresh(server:StoredServer,cache:ProfileCache,interval:number,requested:Section[]):Promise<void> {
+async function refresh(server:StoredServer,cache:ProfileCache,interval:number,requested:Section[],optional=false):Promise<void> {
   try {
     for(const section of requested){
       if(profiles.get(server.id)!==cache)return;
@@ -113,11 +123,13 @@ async function refresh(server:StoredServer,cache:ProfileCache,interval:number,re
         // An archive or profile change may invalidate this result while in flight.
         if(state.generation!==generation||profiles.get(server.id)!==cache)continue;
         state.data=data;state.updatedAt=Date.now();state.failed=false;state.retryAt=0;state.dirty=false;
-        cache.transportFailures=0;cache.rendered=null;cache.compatibleRendered=null;
+        if(!optional)cache.transportFailures=0;cache.rendered=null;cache.compatibleRendered=null;
         if(section==="hardware"){cache.locations=await readDiskLocation(server.id);cache.rendered=null;cache.compatibleRendered=null;}
+        notifyTelemetryChange(server.id);
       }catch(error){
         state.failed=true;
         state.retryAt=Date.now()+delay(section,interval,cache);
+        if(optional){state.retryAt=Date.now()+Math.max(OPTIONAL_RETRY,delay(section,interval,cache));notifyTelemetryChange(server.id);continue;}
         if(transportFailure(error)){
           cache.transportFailures++;
           // Abort this batch if native transport is unavailable; don't multiply
@@ -129,7 +141,7 @@ async function refresh(server:StoredServer,cache:ProfileCache,interval:number,re
         }
       }
     }
-  }finally{cache.refreshing=false;}
+  }finally{if(optional)cache.optionalRefreshing=false;else cache.refreshing=false;notifyTelemetryChange(server.id);}
 }
 function sectionStatus(section:Section,interval:number,cache:ProfileCache,now:number,requested:boolean):{state:SectionState;updatedAt:number|null}{
   const e=cache.sections[section];
@@ -141,7 +153,9 @@ function buildOverview(cache:ProfileCache,visible?:ReadonlySet<Section>){
   const included=(key:Section)=>!visible||visible.has(key);
   const section=(key:Section)=>included(key)?cache.sections[key].data??{}:{};
   if(!ORDER.some(key=>included(key)&&cache.sections[key].data!==null))return null;
-  const info=object(section("hardware").info);
+  const basic=object(section("hardware").info), board=object(section("board").info), packages=object(section("package").info);
+  const info={...basic,...board,...object(section("case").info),...object(section("interfaces").info),...object(section("gpu").info),
+    cpu:{...object(basic.cpu),...object(board.cpu),...object(packages.cpu)},os:{...object(basic.os),...object(board.os)},baseboard:{...object(basic.baseboard),...object(board.baseboard)}};
   const cpu=object(info.cpu), metrics=object(section("totals").metrics), cpuMetrics=object(metrics.cpu), memory=object(metrics.memory);
   const array=object(section("storage").array), capacity=object(object(array.capacity).kilobytes), parity=object(array.parityCheckStatus);
   const notification=object(section("notifications").notifications);
@@ -171,17 +185,28 @@ function buildOverview(cache:ProfileCache,visible?:ReadonlySet<Section>){
 }
 /** Immediate snapshot, optionally starting due work. No background interval:
  * requests are demand-driven and never start a second concurrent batch. */
-export function readProgressiveOverview(server:StoredServer,intervalMs:unknown,includeCores=false){
+export function readProgressiveOverview(server:StoredServer,intervalMs:unknown,includeCores=false,continueOptionalAfterBatch=true){
   const interval=normalizeOverviewInterval(intervalMs),cache=profileCache(server),now=Date.now();
   const requested=ORDER.filter(section=>section!=="cores"||includeCores);
   const pending=requested.filter(section=>due(section,interval,cache,now));
-  if(!cache.refreshing&&pending.length&&now>=cache.nextAllowedAt){
-    cache.refreshing=true;void refresh(server,cache,interval,pending);
+  const dynamic=pending.filter(section=>!OPTIONAL.has(section)), optional=pending.filter(section=>OPTIONAL.has(section));
+  if(!cache.refreshing&&dynamic.length&&now>=cache.nextAllowedAt){
+    cache.refreshing=true;
+    void refresh(server,cache,interval,dynamic).then(()=>{
+      if(continueOptionalAfterBatch&&profiles.get(server.id)===cache&&!cache.optionalRefreshing&&optional.length&&cache.sections.totals.updatedAt!==null){
+        cache.optionalRefreshing=true;void refresh(server,cache,interval,optional,true);
+      }
+    });
+  }
+  // First useful fast batch has priority. Once it completes, optional native
+  // hardware can run on its own single lane without blocking dynamic reads.
+  if(!cache.optionalRefreshing&&optional.length&&cache.sections.totals.updatedAt!==null&&(!cache.refreshing||cache.sections.hardware.attemptedAt!==null)){
+    cache.optionalRefreshing=true;void refresh(server,cache,interval,optional,true);
   }
   // Reuse the mapped snapshot between native completions, avoiding repeated
   // case-image decoding and inventory mapping for each polling device.
   cache.rendered??={overview:buildOverview(cache)};
-  return {overview:cache.rendered.overview,sections:Object.fromEntries(ORDER.map(section=>[section,sectionStatus(section,interval,cache,now,requested.includes(section))])),refreshing:cache.refreshing};
+  return {overview:cache.rendered.overview,sections:Object.fromEntries(ORDER.map(section=>[section,sectionStatus(section,interval,cache,now,requested.includes(section))])),refreshing:cache.refreshing||cache.optionalRefreshing};
 }
 /**
  * Older installed clients must not run their previous monolithic queries:
@@ -203,7 +228,7 @@ export function readCompatibleOverview(server:StoredServer,part:"core"|"details"
   const overview=cache.compatibleRendered.overview;
   const metadata={sections:snapshot.sections,refreshing:snapshot.refreshing};
   if(!overview)return{overview:null,metadata};
-  const states=ORDER.filter(key=>key!=="cores").map(key=>snapshot.sections[key].state);
+  const states=ORDER.filter(key=>key!=="cores"&&(!OPTIONAL.has(key)||key==="hardware")).map(key=>snapshot.sections[key].state);
   const detailsState=states.includes("stale")?"stale":states.includes("loading")?"loading":states.includes("unavailable")?"unavailable":"ready";
   if(part!=="details")return{overview:{...overview,
     // Older dashboard builds render the array usage bar whenever "used" is

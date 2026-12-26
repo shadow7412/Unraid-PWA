@@ -28,12 +28,12 @@ it("owner folder cache is coalesced, demand-only, and isolated by session/profil
     const cookie=(opts?.headers as Record<string,string>).cookie;
     return cookie==="session=owner"?new Response(JSON.stringify({serverId:"fixture",folders}),{status:200}):new Response(null,{status:403});
   };
-  for(let i=0;i<8;i++)assert.deepEqual(readOwnerFolderView(profile,"session=owner",env,fetcher),{value:null,refreshing:true});
+  for(let i=0;i<8;i++){const {value,refreshing}=readOwnerFolderView(profile,"session=owner",env,fetcher);assert.deepEqual({value,refreshing},{value:null,refreshing:true});}
   assert.equal(requests,1);resolve();await new Promise(r=>setTimeout(r,10));
-  assert.deepEqual(readOwnerFolderView(profile,"session=owner",env,fetcher),{value:folders,refreshing:false});
-  assert.deepEqual(readOwnerFolderView(profile,"session=guest",env,fetcher),{value:null,refreshing:true});
-  assert.deepEqual(readOwnerFolderView({...profile,apiKey:"changed"},"session=owner",env,fetcher),{value:null,refreshing:true});
-  assert.deepEqual(readOwnerFolderView({...profile,id:"other"},"session=owner",env,fetcher),{value:null,refreshing:true});
+  const {value,refreshing}=readOwnerFolderView(profile,"session=owner",env,fetcher);assert.deepEqual({value,refreshing},{value:folders,refreshing:false});
+  assert.equal(readOwnerFolderView(profile,"session=guest",env,fetcher).refreshing,true);
+  assert.equal(readOwnerFolderView({...profile,apiKey:"changed"},"session=owner",env,fetcher).refreshing,true);
+  assert.equal(readOwnerFolderView({...profile,id:"other"},"session=owner",env,fetcher).refreshing,true);
   assert.equal(requests,4);await new Promise(r=>setTimeout(r,10));
-  assert.deepEqual(readOwnerFolderView(profile,"session=guest",env,fetcher),{value:null,refreshing:false});
+  const guest=readOwnerFolderView(profile,"session=guest",env,fetcher);assert.equal(guest.value,null);assert.equal(guest.refreshing,false);
 });

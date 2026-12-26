@@ -10,8 +10,9 @@ import type {
   UnassignedDevices,
 } from "../types/api.js";
 import { mapArray, mapDocker, mapVms } from "./mappers.js";
-import { fetchOwnerFolderView,readOwnerFolderView } from "./ownerFolderView.js";
+import { fetchOwnerFolderView,readOwnerFolderView,cachedOwnerFolderView } from "./ownerFolderView.js";
 import { applyLegacyFolders,withLegacyFolderView } from "./legacyFolderView.js";
+import { notifyTelemetryChange } from "./telemetryEvents.js";
 import { readUnassignedDevices,mapUnassigned } from "./nativeDashboard.js";
 
 type GqlPayload<T> = { data?: T; errors?: Array<{ message: string }> };
@@ -190,17 +191,19 @@ export function nativeProfileFingerprint(server:StoredServer):string {
 
 type NativeLane = {tail:Promise<unknown>;reads:Map<string,Promise<unknown>>};
 const nativeLanes = new Map<string, NativeLane>();
-export async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}, selectedServer?: StoredServer): Promise<T> {
+export async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}, selectedServer?: StoredServer,optionalRead=false): Promise<T> {
   const server = selectedServer ?? await loadServer();
   if (!server) throw new Error("Server not configured yet.");
 
   // All callers using the same profile share one native transport lane, not
   // just one browser tab. Coalesce identical reads, never mutations.
-  const lane=nativeLanes.get(server.id)??{tail:Promise.resolve(),reads:new Map<string,Promise<unknown>>()};
-  nativeLanes.set(server.id,lane);
+  const laneKey=server.id+(optionalRead?":optional":":dynamic");
+  const lane=nativeLanes.get(laneKey)??{tail:Promise.resolve(),reads:new Map<string,Promise<unknown>>()};
+  nativeLanes.set(laneKey,lane);
   const isRead=/^\s*query\b/.test(query);
   // A subsequent read must not reuse a pre-mutation result. The lane still
   // serializes those already queued, without coalescing or replaying writes.
+  if(optionalRead&&!isRead)throw Error("Optional native lane is read-only");
   if(!isRead)lane.reads.clear();
   const key=JSON.stringify([nativeProfileFingerprint(server),query,variables]);
   const existing=isRead?lane.reads.get(key):undefined;
@@ -225,7 +228,7 @@ export async function gqlRequest<T>(query: string, variables: Record<string, unk
   void result.finally(()=>{
     if(isRead&&lane.reads.get(key)===result)lane.reads.delete(key);
     const tail=lane.tail;
-    void tail.then(()=>{if(lane.tail===tail&&!lane.reads.size&&nativeLanes.get(server.id)===lane)nativeLanes.delete(server.id);});
+    void tail.then(()=>{if(lane.tail===tail&&!lane.reads.size&&nativeLanes.get(laneKey)===lane)nativeLanes.delete(laneKey);});
   }).catch(()=>undefined);
   return result;
 }
@@ -334,16 +337,16 @@ export function isSchemaCompatibilityError(error: unknown): boolean {
   return error instanceof Error && /Cannot query field|Unknown argument|Unknown type|Unknown field|must have a selection of subfields|must not have a selection|is not defined by type/i.test(error.message);
 }
 
-export async function fetchArray(): Promise<ArrayResponse> {
+export async function fetchArray(server?:StoredServer): Promise<ArrayResponse> {
   let data: unknown;
   try {
     data = await gqlRequest<unknown>(
-      "query Array { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } parities { id name device type fsType temp size fsUsed fsFree numErrors } disks { id name device type fsType temp size fsUsed fsFree numErrors } caches { id name device type fsType temp size fsUsed fsFree numErrors } } }",
+      "query Array { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } parities { id name device type fsType temp size fsUsed fsFree numErrors } disks { id name device type fsType temp size fsUsed fsFree numErrors } caches { id name device type fsType temp size fsUsed fsFree numErrors } } }",{},server
     );
   } catch (error) {
     if(!isSchemaCompatibilityError(error))throw error;
     data = await gqlRequest<unknown>(
-      "query ArrayFallback { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } disks { id name fsType temp size fsUsed fsFree numErrors } caches { id name fsType temp size fsUsed fsFree numErrors } } }",
+      "query ArrayFallback { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } disks { id name fsType temp size fsUsed fsFree numErrors } caches { id name fsType temp size fsUsed fsFree numErrors } } }",{},server
     );
   }
   return mapArray(data);
@@ -407,7 +410,7 @@ type IconEntry={metadata:string;expires:number;promise:Promise<IconResult>};
 type DockerCache={
   fingerprint:string; variant:number|null; raw:unknown; rawPending:Promise<unknown>|null;
   mapped:DockerResponse|null; updatedAt:number|null; retryAt:number; failures:number; failed:boolean; refreshing:boolean;
-  organizer:unknown; organizerAttemptedAt:number|null; organizerPending:Promise<unknown>|null;
+  organizer:unknown; organizerAttemptedAt:number|null; organizerRetryAt:number; organizerPending:Promise<unknown>|null; organizerMapping:boolean;
   iconRows:Map<string,IconMetadata>; icons:Map<string,IconEntry>;
 };
 const dockerCaches=new Map<string,DockerCache>();
@@ -416,7 +419,7 @@ function dockerCache(server:StoredServer):DockerCache{
   const prior=dockerCaches.get(server.id);
   if(prior?.fingerprint===fingerprint)return prior;
   const state:DockerCache={fingerprint,variant:null,raw:null,rawPending:null,mapped:null,updatedAt:null,retryAt:0,failures:0,failed:false,refreshing:false,
-    organizer:null,organizerAttemptedAt:null,organizerPending:null,iconRows:new Map(),icons:new Map()};
+    organizer:null,organizerAttemptedAt:null,organizerRetryAt:0,organizerPending:null,organizerMapping:false,iconRows:new Map(),icons:new Map()};
   dockerCaches.set(server.id,state);return state;
 }
 function readDockerRaw(server:StoredServer,state:DockerCache):Promise<unknown>{
@@ -448,10 +451,10 @@ function readDockerOrganizer(server:StoredServer,state:DockerCache):Promise<unkn
   if(state.organizerPending)return state.organizerPending;
   state.organizerAttemptedAt=Date.now();
   const pending=gqlRequest<{docker?:{organizer?:unknown}}>(
-    "query DockerOrganizer { docker { organizer { views { id rootId flatEntries { id type name parentId position meta { id names } } } } } }",{},server,
-  ).then(data=>data.docker?.organizer??null).catch(()=>null);
+    "query DockerOrganizer { docker { organizer { views { id rootId flatEntries { id type name parentId position meta { id names } } } } } }",{},server,true,
+  ).then(data=>data.docker?.organizer??null).catch(()=>undefined);
   state.organizerPending=pending;
-  void pending.then(value=>{state.organizer=value;}).finally(()=>{if(state.organizerPending===pending)state.organizerPending=null;});
+  void pending.then(value=>{if(value!==undefined){state.organizer=value;state.organizerRetryAt=0;}else{state.organizerRetryAt=Date.now()+300_000;}}).finally(()=>{if(state.organizerPending===pending)state.organizerPending=null;});
   return pending;
 }
 async function groupDocker(server:StoredServer,raw:unknown,organizer:unknown){
@@ -468,16 +471,19 @@ async function refreshDocker(server:StoredServer,state:DockerCache,interval:numb
     const mapped=await groupDocker(server,raw,state.organizer);
     if(dockerCaches.get(server.id)!==state)return;
     state.raw=raw;state.mapped=mapped;state.updatedAt=Date.now();state.failed=false;state.failures=0;state.retryAt=0;
-    rememberIcons(state,mapped);
-    // Publish real inventory immediately, including any configured local
-    // folders. Native grouping may arrive later; it cannot withhold the list.
-    if(state.organizerAttemptedAt===null||Date.now()-state.organizerAttemptedAt>=DOCKER_ORGANIZER_INTERVAL){
-      const organizer=await readDockerOrganizer(server,state);
-      if(dockerCaches.get(server.id)!==state||state.raw!==raw)return;
-      state.mapped=await groupDocker(server,raw,organizer);
+    rememberIcons(state,mapped);notifyTelemetryChange(server.id);
+    // Publish the inventory immediately. Native grouping runs independently
+    // on the optional lane; even a gated resolver cannot stop new row samples.
+    if(!state.organizerPending&&!state.organizerMapping&&Date.now()>=state.organizerRetryAt&&(state.organizerAttemptedAt===null||Date.now()-state.organizerAttemptedAt>=DOCKER_ORGANIZER_INTERVAL)){
+      state.organizerMapping=true;void readDockerOrganizer(server,state).then(async organizer=>{
+        if(dockerCaches.get(server.id)!==state||state.raw===null)return;
+        const latest=state.raw;
+        const grouped=await groupDocker(server,latest,organizer===undefined?state.organizer:organizer);
+        if(dockerCaches.get(server.id)===state&&state.raw===latest)state.mapped=grouped;
+      }).catch(()=>undefined).finally(()=>{state.organizerMapping=false;notifyTelemetryChange(server.id);});
     }
   }catch{state.failed=true;state.failures++;state.retryAt=Date.now()+Math.min(60_000,interval*2**state.failures);}
-  finally{state.refreshing=false;}
+  finally{state.refreshing=false;notifyTelemetryChange(server.id);}
 }
 export function readProgressiveDocker(server:StoredServer,intervalMs:unknown,ownerCookie?:string){
   const n=Number(intervalMs);const interval=Number.isFinite(n)&&n>0?Math.min(30_000,Math.max(2_000,n)):5_000;
@@ -490,8 +496,18 @@ export function readProgressiveDocker(server:StoredServer,intervalMs:unknown,own
   // session, never added to the shared GraphQL inventory cache.
   const owner=state.mapped?.organizerSource==="flat"?readOwnerFolderView(server,ownerCookie):{value:null,refreshing:false};
   const docker=state.mapped&&owner.value?applyLegacyFolders(state.mapped,state.raw,owner.value):state.mapped;
-  return {docker,refreshing:state.refreshing||owner.refreshing,updatedAt:state.updatedAt,stale,
-    organizerRefreshing:state.organizerAttemptedAt===null||state.organizerPending!==null||owner.refreshing};
+  return {docker,refreshing:state.refreshing||state.organizerPending!==null||state.organizerMapping||owner.refreshing,updatedAt:state.updatedAt,stale,
+    organizerRefreshing:state.organizerAttemptedAt===null||state.organizerPending!==null||state.organizerMapping||owner.refreshing};
+}
+export function needsOwnerFolders(server:StoredServer){
+  const mapped=dockerCache(server).mapped;return !mapped||mapped.organizerSource==="flat";
+}
+export function projectOwnerDockerSnapshot(server:StoredServer,snapshot:ReturnType<typeof readProgressiveDocker>,ownerKey:string|undefined){
+  if(snapshot.docker?.organizerSource!=="flat")return snapshot;
+  const owner=cachedOwnerFolderView(server,ownerKey);
+  const state=dockerCache(server);
+  return {...snapshot,docker:owner.value?applyLegacyFolders(snapshot.docker,state.raw,owner.value):snapshot.docker,
+    refreshing:snapshot.refreshing||owner.refreshing,organizerRefreshing:snapshot.organizerRefreshing||owner.refreshing};
 }
 export async function fetchDocker(ownerCookie?:string):Promise<DockerResponse>{
   const server=await loadServer();
@@ -514,14 +530,14 @@ export async function fetchDocker(ownerCookie?:string):Promise<DockerResponse>{
   return mapped;
 }
 
-export async function fetchVms(): Promise<VmsResponse> {
-  const data = await gqlRequest<unknown>("query Vms { vms { domains { id name state } } }");
+export async function fetchVms(server?:StoredServer): Promise<VmsResponse> {
+  const data = await gqlRequest<unknown>("query Vms { vms { domains { id name state } } }",{},server);
   return mapVms(data);
 }
 
-export async function fetchShares(): Promise<SharesResponse> {
+export async function fetchShares(server?:StoredServer): Promise<SharesResponse> {
   const data = await gqlRequest<{ shares?: Array<Record<string, unknown>> }>(
-    "query Shares { shares { id name allocator splitLevel size used free cache include exclude } }",
+    "query Shares { shares { id name allocator splitLevel size used free cache include exclude } }",{},server
   );
   return {
     shares: (data.shares ?? []).map((share) => {

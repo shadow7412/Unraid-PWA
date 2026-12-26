@@ -1,10 +1,11 @@
+import {notifyTelemetryChange} from "./telemetryEvents.js";
 import {createHash} from "node:crypto";
 import type {Request} from "express";
 import type {StoredServer} from "./secretStore.js";
 
 const REFRESH=30_000; // folder metadata changes much less often than container status
 const AUTH_CACHE_LIFETIME=2*REFRESH; // expire inactive auth-bound cache on next demand
-type Entry={value:unknown;pending:Promise<unknown>|null;attempted:number|null;used:number};
+type Entry={profile:string;value:unknown;pending:Promise<unknown>|null;attempted:number|null;used:number};
 const entries=new Map<string,Entry>();
 
 function origin(env:NodeJS.ProcessEnv){
@@ -24,6 +25,7 @@ export function ownerFolderCookie(req:Request,env:NodeJS.ProcessEnv=process.env)
   if(host!==new URL(configured).host.toLowerCase())return undefined;
   return req.get("cookie");
 }
+function profileKey(server:StoredServer){return createHash("sha256").update(JSON.stringify([server.id,server.baseUrl,server.apiKey,server.trustSelfSigned,server.scopes])).digest("hex");}
 function cacheKey(server:StoredServer,cookie:string,base:string){
   // Never retain the original session cookie or API key in cache keys.
   return createHash("sha256").update(JSON.stringify([server.id,server.baseUrl,server.apiKey,server.trustSelfSigned,server.scopes,base,cookie])).digest("hex");
@@ -53,16 +55,26 @@ export async function fetchOwnerFolderView(server:StoredServer,cookie:string|und
 export function readOwnerFolderView(server:StoredServer,cookie:string|undefined,
   env:NodeJS.ProcessEnv=process.env,fetcher:typeof fetch=fetch){
   const base=origin(env);
-  if(!base||!cookie)return {value:null,refreshing:false};
+  if(!base||!cookie)return {value:null,refreshing:false,key:undefined};
   const now=Date.now(),key=cacheKey(server,cookie,base);
   for(const [id,entry] of entries)if(!entry.pending&&now-entry.used>AUTH_CACHE_LIFETIME)entries.delete(id);
-  const entry=entries.get(key)??{value:null,pending:null,attempted:null,used:now};
+  const entry=entries.get(key)??{profile:profileKey(server),value:null,pending:null,attempted:null,used:now};
   entries.set(key,entry);entry.used=now;
   if(!entry.pending&&(entry.attempted===null||now-entry.attempted>=REFRESH)){
     entry.attempted=now;
     const pending=fetchOwnerFolderView(server,cookie,env,fetcher);
     entry.pending=pending;
-    void pending.then(value=>{entry.value=value;}).finally(()=>{if(entry.pending===pending)entry.pending=null;});
+    void pending.then(value=>{entry.value=value;}).finally(()=>{if(entry.pending===pending)entry.pending=null;notifyTelemetryChange(server.id);});
   }
+  return {value:entry.value,refreshing:entry.pending!==null,key};
+}
+
+
+// WebSocket subscriptions use an opaque, server-generated cache reference,
+// never a browser-provided cookie/key or a cached owner's layout for guests.
+export function cachedOwnerFolderView(server:StoredServer,key:string|undefined){
+  const entry=key?entries.get(key):undefined;
+  if(!entry||entry.profile!==profileKey(server))return {value:null,refreshing:false};
+  entry.used=Date.now();
   return {value:entry.value,refreshing:entry.pending!==null};
 }
