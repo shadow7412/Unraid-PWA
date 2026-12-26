@@ -18,6 +18,7 @@ import {
 import {
   archiveNotification,
   fetchUnassigned,
+  fetchPhysicalDiskInventory,
   fetchDocker,
   readProgressiveDocker,
   fetchDockerIcon,
@@ -398,6 +399,14 @@ apiRouter.get("/array/unassigned", async (req,res) => {
   if(!expected)return respondBadRequest(res,"Server ID required.");
   try { res.json(await fetchUnassigned(expected)); }
   catch(error){res.status(409).json({error:"Unable to read unassigned devices",detail:toErrorDetail(error)});}
+});
+
+apiRouter.get("/array/physical", async (req,res) => {
+  const expected=req.get("x-unraid-server-id");
+  res.setHeader("Cache-Control","no-store");
+  if(!expected)return respondBadRequest(res,"Server ID required.");
+  try { res.json(await fetchPhysicalDiskInventory(expected)); }
+  catch { res.status(502).json({error:"Physical disk inventory unavailable."}); }
 });
 
 apiRouter.get("/docker", async (req, res) => {

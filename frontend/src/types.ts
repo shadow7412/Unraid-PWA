@@ -16,6 +16,12 @@ export type NativeDashboard = {
   diskLocations: DiskLocationGroup[] | null;
 };
 
+export type PhysicalDiskInventory = {
+  serverId: string;
+  updatedAt: number;
+  devices: Array<{ serial: string; path: string; model: string; health: string; temperature: number | null; size: string }>;
+};
+
 export type UnassignedDevices = {
   serverId: string;
   source: "plugin" | "api" | "unavailable";
@@ -131,6 +137,10 @@ export type ArrayData = {
     id: string;
     name?: string;
     device?: string;
+    status?: string;
+    spinning?: boolean | null;
+    usageKnown?: boolean;
+    errorsKnown?: boolean;
     role: string;
     diskType: "array" | "pool";
     isParity: boolean;

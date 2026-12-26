@@ -22,7 +22,7 @@ async function mock(page: import("@playwright/test").Page) {
     "/api/servers/status":config, "/api/servers":{activeServerId:"fixture",servers:[config]},
     "/api/settings/app":{themeMode:"dark",accentColor:"orange"}, "/api/overview":dashboardSnapshot(overview),
     "/api/docker":{serverId:"fixture",summary:{running:1,stopped:1},organizerSource:"legacy",organizer:[{type:"folder",id:"legacy:media",name:"Service group",children:[{type:"container",containerId:"alpha"}]},{type:"container",containerId:"beta"}],containers},
-    "/api/shares":{shares:[]}, "/api/array":{state:"STARTED",capacity:{used:"36 TB",free:"21 TB",total:"57 TB",usagePercent:63},parity:{status:"completed",errors:0,progress:100,running:false},devices:[{id:"parity",role:"parity",diskType:"array",isParity:true,pool:"parity",filesystem:"unknown",temp:"37 °C",size:"8 TB",used:"0 B",free:"0 B",errors:0,usagePercent:0},{id:"disk1",role:"array",diskType:"array",isParity:false,pool:"array",filesystem:"xfs",temp:"39 °C",size:"8 TB",used:"5 TB",free:"3 TB",errors:0,usagePercent:63},{id:"cache",role:"pool",diskType:"pool",isParity:false,pool:"cache",filesystem:"btrfs",temp:"40 °C",size:"1 TB",used:"400 GB",free:"600 GB",errors:0,usagePercent:40}]},"/api/array/unassigned":{serverId:"fixture",source:"plugin",devices:[{path:"/dev/sdz",model:"Unassigned fixture",vendor:"Example",size:"2 TB",interfaceType:"USB",health:"PASSED"}]}, "/api/vms":{vms:[]},
+    "/api/shares":{shares:[]}, "/api/array":{state:"STARTED",capacity:{used:"36 TB",free:"21 TB",total:"57 TB",usagePercent:63},parity:{status:"completed",errors:0,progress:100,running:false},devices:[{id:"parity",device:"sdb",role:"parity",diskType:"array",isParity:true,pool:"parity",filesystem:"unknown",temp:"37 °C",size:"8 TB",used:"0 B",free:"0 B",errors:0,usagePercent:0},{id:"disk1",device:"sda",usageKnown:true,role:"array",diskType:"array",isParity:false,pool:"array",filesystem:"xfs",temp:"39 °C",size:"8 TB",used:"5 TB",free:"3 TB",errors:0,usagePercent:63},{id:"cache",device:"nvme0n1",role:"pool",diskType:"pool",isParity:false,pool:"cache",filesystem:"btrfs",temp:"40 °C",size:"1 TB",used:"400 GB",free:"600 GB",errors:0,usagePercent:40}]},"/api/array/unassigned":{serverId:"fixture",source:"plugin",devices:[{path:"/dev/sdz",model:"Unassigned fixture",vendor:"Example",size:"2 TB",interfaceType:"USB",health:"PASSED"}]}, "/api/vms":{vms:[]},
   };
   await page.route("**/api/**", route => route.fulfill({json:responses[new URL(route.request().url()).pathname] ?? {}}));
   await page.goto("/");
@@ -153,10 +153,70 @@ test("native telemetry cards, collapsed cores and ordered lazy storage inventory
   await page.getByRole("button",{name:"Storage",exact:true}).click();
   const sections=page.locator("details.storage-section");
   await expect(sections).toHaveCount(3);
-  expect(await sections.locator("summary strong").allTextContents()).toEqual(["Array","Cache","Unassigned"]);
+  expect(await sections.locator(":scope > summary strong").allTextContents()).toEqual(["Array","Cache","Unassigned"]);
   expect(await sections.evaluateAll(items=>items.every(x=>(x as HTMLDetailsElement).open))).toBeTruthy();
   await expect(sections.first().getByRole("heading").first()).toHaveText("Parity disks");
   await expect(page.getByText("Unassigned fixture",{exact:true})).toBeVisible();
   expect(calls.length).toBeGreaterThan(0);
   expect([...new Set(calls)]).toEqual(["fixture"]);
+});
+
+test("storage tiles are compact and physical bays opt in to serial inventory",async ({page})=>{
+  await page.setViewportSize({width:1440,height:950});
+  let calls=0, variant=0;
+  await mock(page);
+  await page.route("**/api/array/physical",route=>{
+    calls++;
+    if(variant===2)return route.fulfill({status:502,json:{error:"unavailable"}});
+    return route.fulfill({json:{serverId:"fixture",updatedAt:Date.now(),devices:variant===1?[
+      {serial:"SERIAL-A",path:"/dev/sdc",model:"Fixture A",health:"PASSED",temperature:34,size:"8 TB"},
+      {serial:"SERIAL-C",path:"/dev/sda",model:"Replacement",health:"PASSED",temperature:35,size:"8 TB"},
+    ]:[
+      {serial:"SERIAL-A",path:"/dev/sda",model:"Fixture A",health:"PASSED",temperature:34,size:"8 TB"},
+      {serial:"SERIAL-B",path:"/dev/sdb",model:"Fixture B",health:"PASSED",temperature:37,size:"4 TB"},
+    ]}});
+  });
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Array disks",exact:true})).toBeVisible();
+  expect(calls).toBe(0);
+  const parity=page.getByRole("heading",{name:"Parity disks",exact:true});
+  const array=page.getByRole("heading",{name:"Array disks",exact:true});
+  expect((await array.boundingBox())!.y-(await parity.boundingBox())!.y).toBeLessThan(180);
+  await page.getByRole("button",{name:"Configure bays"}).click();
+  await expect(page.getByRole("dialog",{name:"Edit physical bays"})).toBeVisible();
+  await expect.poll(()=>calls).toBe(1);
+  await page.getByRole("button",{name:"Add bay"}).click();
+  await page.getByRole("button",{name:"Add bay"}).click();
+  await page.getByLabel("Columns",{exact:true}).fill("2");
+  await page.getByLabel("Bay 1 label").fill("Upper left");
+  await page.getByLabel("Bay 2 label").fill("Upper right");
+  await page.getByLabel("Bay 1 disk serial").selectOption("SERIAL-A");
+  await expect(page.getByLabel("Bay 2 disk serial").locator('option[value="SERIAL-A"]')).toHaveCount(0);
+  await page.getByLabel("Bay 2 disk serial").selectOption("SERIAL-B");
+  await page.getByRole("button",{name:"Save layout"}).click();
+  const bays=page.locator(".bay-map-scroll .physical-bay");
+  await expect(bays).toHaveCount(2);
+  await expect(bays.first()).toContainText("Fixture A");
+  await expect(bays.first()).toContainText("disk1 · array");
+  await expect(bays.last()).toContainText("Fixture B");
+  expect((await bays.first().boundingBox())!.y).toBeCloseTo((await bays.last().boundingBox())!.y,0);
+  if(process.env.STORAGE_DESKTOP_SCREENSHOT)await page.screenshot({path:process.env.STORAGE_DESKTOP_SCREENSHOT,fullPage:true});
+  variant=1;
+  await page.getByRole("button",{name:"Refresh physical inventory"}).click();
+  await expect(bays.first()).toContainText("Fixture A"); // kernel renumbering does not change bay assignment
+  await expect(bays.last()).toContainText("Not in last inventory");
+  await expect(page.locator(".bay-unmapped")).toContainText("Replacement");
+  variant=2;
+  await page.getByRole("button",{name:"Refresh physical inventory"}).click();
+  await expect(page.locator(".bay-caption")).toContainText("Physical inventory unavailable");
+  await expect(bays.first()).toContainText("Fixture A");
+  await expect(bays.last()).toContainText("Not in last inventory");
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  if(process.env.STORAGE_MOBILE_SCREENSHOT)await page.screenshot({path:process.env.STORAGE_MOBILE_SCREENSHOT,fullPage:true});
+  variant=0;
+  await page.getByRole("button",{name:"Dash",exact:true}).click();
+  await page.getByRole("button",{name:"Storage",exact:true}).click();
+  await expect(bays.first()).toContainText("Fixture A");
+  await expect(bays.last()).toContainText("Fixture B"); // local mapping remained
 });

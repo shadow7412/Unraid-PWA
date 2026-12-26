@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { NativeDashboard, DiskLocationGroup, UnassignedDevices } from "../types/api.js";
+import type { NativeDashboard, DiskLocationGroup, UnassignedDevices, PhysicalDiskInventory } from "../types/api.js";
 
 const obj = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
@@ -120,4 +120,20 @@ export function mapUnassigned(serverId:string,data:unknown,plugin:DiscoveredDisk
     const row=native.get(d.path)??{};
     return{path:d.path,model:text(row.name)||d.model,vendor:text(row.vendor),size:bytes(row.size),interfaceType:text(row.interfaceType),health:text(row.smartStatus)};
   })};
+}
+
+
+// Serial identity must be explicitly supplied by native physical inventory:
+// never derive it from a logical array ID, bay number or kernel device path.
+export function mapPhysicalInventory(serverId:string,data:unknown):PhysicalDiskInventory{
+  const raw=obj(data).disks;
+  if(!Array.isArray(raw))throw Error("Physical disk inventory unavailable.");
+  const candidates=raw.map(obj).flatMap(row=>{
+    const serial=text(row.serialNum).trim(),path=devicePath(row.device);
+    if(!serial||!path)return [];
+    return [{serial,path,model:text(row.name),health:text(row.smartStatus),
+      temperature:typeof row.temperature==="number"&&Number.isFinite(row.temperature)?row.temperature:null,size:bytes(row.size)}];
+  });
+  const devices=candidates.filter(d=>candidates.filter(x=>x.serial===d.serial).length===1&&candidates.filter(x=>x.path===d.path).length===1);
+  return {serverId,updatedAt:Date.now(),devices};
 }
