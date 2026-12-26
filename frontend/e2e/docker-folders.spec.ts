@@ -230,11 +230,11 @@ test("small screen keeps complete status and compact digest, details preserve fu
   await expect(card.locator(".docker-image")).toHaveCount(0);
   await expect(card.getByRole("button",{name:"Open info for "+name})).toBeVisible();
   const dimensions = await card.evaluate(el=>{
-    const pill = el.querySelector(".pill")!;
-    const p = pill.getBoundingClientRect(), c = el.getBoundingClientRect();
-    return { noOverflow:document.documentElement.scrollWidth<=innerWidth, pillInside:p.right<=c.right, pillUnclipped:pill.scrollWidth<=pill.clientWidth };
+    const icon = el.querySelector(".docker-tile-state")!;
+    const p = icon.getBoundingClientRect(), c = el.getBoundingClientRect();
+    return { noOverflow:document.documentElement.scrollWidth<=innerWidth, iconInside:p.right<=c.right, iconUnclipped:icon.scrollWidth<=icon.clientWidth };
   });
-  expect(dimensions).toEqual({noOverflow:true,pillInside:true,pillUnclipped:true});
+  expect(dimensions).toEqual({noOverflow:true,iconInside:true,iconUnclipped:true});
   await page.getByRole("button",{name:"Open info for "+name}).click();
   const dialog = page.getByRole("dialog",{name:"Docker details"});
   await expect(dialog.locator(".docker-dialog-image")).toHaveText(image.replace(digest,digest.slice(0,12)+"…"));
@@ -380,4 +380,114 @@ test("Changed container state invalidates a pending Delete confirmation",async({
   rows[0]={...rows[0],stateLabel:"EXITED",status:"stopped"};
   await expect(confirm.getByRole("button",{name:"Confirm delete"})).toBeDisabled({timeout:12000});
   expect(requests).toEqual([]);
+});
+
+for(const width of [320,1440])test(`Docker tiles use read-only state icons, not badges or power buttons (${width}px)`,async({page})=>{
+  await page.setViewportSize({width,height:900});
+  const rows=[
+    {...container("run","Running service","example/run"),stateLabel:"RUNNING",updateStatus:"UPDATE_AVAILABLE"},
+    {...container("stop","Stopped service","example/stop","stopped"),stateLabel:"EXITED"},
+    {...container("pause","Paused service","example/pause","unknown"),stateLabel:"PAUSED"},
+    {...container("restart","Restarting service","example/restart","unknown"),stateLabel:"RESTARTING"},
+    {...container("unknown","Unknown service","example/unknown","unknown"),stateLabel:"UNKNOWN"},
+  ];
+  let stale=false;
+  const requests:NonNullable<MockOptions["requests"]>=[];
+  await mockApi(page,null,{write:true,requests,rows,progressive:()=>({layout:null,refreshing:false,stale})});
+  const expected=[["Running","running","rgb(74, 222, 128)"],["Stopped","stopped","rgb(248, 113, 113)"],
+    ["Paused","pending","rgb(251, 191, 36)"],["Restarting","pending","rgb(251, 191, 36)"],["Unknown","unknown","rgb(161, 161, 170)"]];
+  for(const [label,tone,color] of expected){
+    const tile=page.getByRole("button",{name:`Open info for ${label} service`});
+    await expect(tile).toHaveAccessibleDescription(label);
+    const icon=tile.getByRole("img",{name:label,exact:true});
+    await expect(icon).toHaveAttribute("title",label);
+    await expect(icon).toHaveClass(new RegExp(tone));
+    await expect(icon).toHaveCSS("color",color);
+    await expect(tile.locator(".pill,.docker-tile-info,button")).toHaveCount(0);
+    expect(await tile.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
+  }
+  const run=page.getByRole("button",{name:"Open info for Running service"});
+  await expect(run.getByText("Update available")).toBeVisible();
+  await run.getByRole("img",{name:"Running",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Docker details"})).toBeVisible();
+  expect(requests).toEqual([]);
+  await page.getByRole("button",{name:"Close docker details dialog"}).click();
+  stale=true;
+  await expect(run).toHaveAccessibleDescription("Last known state: Running",{timeout:12000});
+  await expect(run.getByText("Update available")).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+});
+
+type MotionRecord={kind:string;key:string;text:string;inert:boolean;hidden:boolean;pointerEvents:string};
+async function recordLayoutMotion(page:import("@playwright/test").Page){
+  await page.addInitScript(()=>{
+    const recorded:MotionRecord[]=[];
+    (window as unknown as {dockerMotion:MotionRecord[]}).dockerMotion=recorded;
+    const original=Element.prototype.animate;
+    Element.prototype.animate=function(frames,options){
+      const kind=typeof options==="object"?options.id??"":"";
+      if(kind.startsWith("docker-layout-")){
+        const el=this as HTMLElement;
+        recorded.push({kind,key:el.dataset.dockerLayoutKey??"",text:el.textContent??"",inert:el.inert,hidden:el.getAttribute("aria-hidden")==="true",pointerEvents:getComputedStyle(el).pointerEvents});
+      }
+      return original.call(this,frames,options);
+    };
+  });
+  return ()=>page.evaluate(()=> (window as unknown as {dockerMotion:MotionRecord[]}).dockerMotion);
+}
+for(const reduced of ["no-preference","reduce"] as const)test(`only external snapshot layout changes animate, honoring ${reduced}`,async({page})=>{
+  await page.setViewportSize({width:1440,height:900});await page.emulateMedia({reducedMotion:reduced});
+  const readMotion=await recordLayoutMotion(page);
+  const rows=[...containers];
+  const requests:NonNullable<MockOptions["requests"]>=[];
+  await mockApi(page,null,{write:true,rows,requests,progressive:()=>({layout:null,refreshing:false,stale:false})});
+  await expect(page.getByRole("button",{name:"Open info for Alpha"})).toBeVisible();
+  expect(await readMotion()).toEqual([]);
+  // Real status/metrics sample: no structural change or animation.
+  rows[0]={...rows[0],status:"stopped",stateLabel:"EXITED"};
+  await expect(page.getByRole("button",{name:"Open info for Alpha"})).toHaveAccessibleDescription("Stopped",{timeout:12000});
+  expect(await readMotion()).toEqual([]);
+  // No local UI action or POST: an external inventory update adds, removes
+  // and reorders containers in the next existing telemetry sample.
+  rows.splice(0,rows.length,rows[2],rows[0],container("d","Delta","example/delta"));
+  await expect(page.getByRole("button",{name:"Open info for Delta"})).toBeVisible({timeout:12000});
+  await expect(page.getByRole("button",{name:"Open info for Beta"})).toHaveCount(0);
+  const events=await readMotion();
+  if(reduced==="reduce")expect(events).toEqual([]);
+  else {
+    expect(events.some(e=>e.kind==="docker-layout-move"&&e.key==="container:c")).toBeTruthy();
+    expect(events.some(e=>e.kind==="docker-layout-enter"&&e.key==="container:d")).toBeTruthy();
+    expect(events.some(e=>e.kind==="docker-layout-exit"&&e.text.includes("Beta")&&e.inert&&e.hidden&&e.pointerEvents==="none")).toBeTruthy();
+  }
+  await expect(page.locator(".docker-layout-ghost")).toHaveCount(0);
+  await page.getByRole("button",{name:"Open info for Delta"}).click();
+  await expect(page.getByRole("dialog",{name:"Docker details"})).toBeVisible();
+  expect(requests).toEqual([]);
+});
+test("external folder changes animate cross-folder moves and headers, local expand/search does not",async({page})=>{
+  await page.setViewportSize({width:1280,height:900});
+  const readMotion=await recordLayoutMotion(page);
+  const rows=[...containers];
+  let layout:unknown=[{type:"folder",id:"f",name:"Services",children:[{type:"container",containerId:"a"}]},
+    {type:"folder",id:"old",name:"Old folder",children:[]},
+    {type:"container",containerId:"b"},{type:"container",containerId:"c"}];
+  await mockApi(page,layout,{write:true,rows,progressive:()=>({layout,refreshing:false,stale:false})});
+  await page.getByRole("button",{name:"Services 1/1 running"}).click();
+  await expect(page.getByRole("button",{name:"Open info for Alpha"})).toBeVisible();
+  expect(await readMotion()).toEqual([]);
+  layout=[{type:"container",containerId:"c"},
+    {type:"folder",id:"f",name:"Services",children:[{type:"container",containerId:"b"}]},
+    {type:"folder",id:"new",name:"New folder",children:[]},
+    {type:"container",containerId:"a"}];
+  await expect(page.getByRole("button",{name:"Services 0/1 running"})).toBeVisible({timeout:12000});
+  await expect(page.getByRole("button",{name:"New folder 0/0 running"})).toBeVisible();
+  const events=await readMotion();
+  for(const id of ["container:a","container:b","folder:organizer:f"])
+    expect(events.some(e=>e.key===id&&e.kind==="docker-layout-move")).toBeTruthy();
+  expect(events.some(e=>e.key==="folder:organizer:new"&&e.kind==="docker-layout-enter")).toBeTruthy();
+  expect(events.some(e=>e.kind==="docker-layout-exit"&&e.text.includes("Old folder")&&e.inert)).toBeTruthy();
+  await expect(page.locator(".docker-layout-ghost")).toHaveCount(0);
+  const search=page.getByRole("textbox",{name:"Search containers or folders"});
+  await search.fill("alpha");await expect(page.getByRole("button",{name:"Open info for Alpha"})).toBeVisible();
+  expect(await readMotion()).toEqual(events);
 });
