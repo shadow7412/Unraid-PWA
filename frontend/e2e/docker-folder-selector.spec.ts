@@ -11,7 +11,7 @@ async function setup(page:Page,options:{compose?:boolean;write?:boolean;availabl
   const saves:unknown[]=[];
   const row={id,name:"Example Media",image:"example/media:stable",status:"running",stateLabel:"RUNNING",iconUrl:"",network:"bridge",endpoint:"-",ports:"-",createdAt:"-",autoStart:true,...(options.compose?{composeProject:"project"}:{})};
   const model=()=>({revision,folders,folderId,noFolderAllowed:options.noFolderAllowed!==false});
-  await page.context().addCookies([{name:"unpwa_csrf",value:"synthetic-csrf",url:"http://localhost:5173/"}]);
+  await page.context().addCookies([{name:"unpwa_csrf",value:"synthetic-csrf",url:process.env.E2E_BASE_URL??"http://localhost:5173/"}]);
   await page.route("**/api/**",async route=>{
     const p=new URL(route.request().url()).pathname;
     if(p==="/api/docker/folder"){
