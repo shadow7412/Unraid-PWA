@@ -5,7 +5,6 @@ import { FrostedCard } from "./components/FrostedCard";
 import { SectionHeader } from "./components/SectionHeader";
 import { SkeletonLine } from "./components/SkeletonLine";
 import { Toast } from "./components/Toast";
-import {PwaUpdateControls} from "./components/PwaUpdate";
 import { AppHeader } from "./components/app/AppHeader";
 import { AppTabBar } from "./components/app/AppTabBar";
 import { ArrayTab } from "./components/app/ArrayTab";
@@ -124,11 +123,10 @@ export default function App() {
             void app.activateServer(id);
           }}
           onOpenSettings={() => app.setSettingsOpen(true)}
+          showPwaUpdate={!terminalMode}
         />}
 
         {!terminalMode&&!desktopRibbon&&navigation}
-
-        {!terminalMode&&<PwaUpdateControls/>}
 
         {!app.configurationKnown && (
           <FrostedCard>
