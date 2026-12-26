@@ -238,7 +238,8 @@ for(const viewport of [{width:1360,height:900},{width:390,height:844}]){
     await expect(page.getByText("Fixture CPU",{exact:true})).toBeVisible();
     await expect(page.getByText("1 TB",{exact:true})).toBeVisible();
     await expect(archive).toBeDisabled();
-    await expect(age.locator("time")).toHaveAttribute("datetime",new Date(sampledAt).toISOString());
+    // The fresh CPU sample is not aged by older static hardware/other fields.
+    await expect(age).toHaveAttribute("data-state","fresh");
     expect(await geometry()).toEqual(initial);
     phase="broken";
     await refresh();
@@ -268,6 +269,29 @@ for(const viewport of [{width:1360,height:900},{width:390,height:844}]){
     expect(await geometry()).toEqual(initial);
   });
 }
+
+test("visibility refresh arriving during a configuration request is coalesced, not lost",async({page})=>{
+  let current=server;
+  await fixture(page,{server:()=>current});
+  let release!:()=>void;
+  let entered!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const started=new Promise<void>(resolve=>{entered=resolve;});
+  let calls=0;
+  await page.route("**/api/servers",async route=>{
+    const original=current;
+    if(++calls===1){entered();await gate;}
+    await route.fulfill({json:{activeServerId:original.id,servers:[original]}});
+  });
+  await page.goto("/");
+  await started;
+  await expect(page.getByRole("heading",{name:"Fixture host"})).toBeVisible();
+  current={...server,id:"other",name:"Other server",baseUrl:"http://other.test"};
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  release();
+  await expect(page.getByRole("heading",{name:"Other server"})).toBeVisible({timeout:1500});
+  await expect.poll(()=>calls).toBe(2);
+});
 
 test("real same-profile unavailable replacement clears only its section; profile/scope changes discard retained samples",async({page})=>{
   let current=server;
@@ -346,4 +370,28 @@ test("WebSocket telemetry paints server pushes without browser data polling; cha
   current!.close({code:1011,reason:"fixture outage"});
   await expect.poll(()=>calls.includes("/api/docker")).toBe(true);
   await expect(page.getByText("Docker Overview")).toBeVisible();
+});
+
+test("processor age uses real CPU load rather than old static metadata or separately sampled package temperature",async({page})=>{
+ const now=Date.now();await page.clock.install({time:new Date(now)});
+ let cpu=31,stamp=now;
+ const o={...identity,...totals,...details,cpuModel:"Fixture CPU",cpuCores:4,cpuThreads:8,
+   availability:{cpu:true,memory:true},dashboard:{cpu:{socket:"AM4",packageTempC:45,logicalLoads:[]}}};
+ await fixture(page,{snapshot:()=>dashboardSnapshot({...o,cpuPercent:cpu},{
+   ...all("ready",stamp),hardware:section("ready",now-420_000),board:section("ready",now-420_000),
+   package:section("ready",now-20_000),cores:section("unavailable")
+ })});
+ await page.goto("/");
+ const processor=page.locator(".dashboard-processor"),age=processor.locator(".dashboard-card-age");
+ await expect(processor.getByText("31%",{exact:true})).toBeVisible();
+ await expect(processor.getByText("Fixture CPU",{exact:true})).toBeVisible();
+ await expect(age).toHaveAttribute("data-state","fresh");
+ await expect(processor.locator(".dashboard-sensor-age")).toHaveAttribute("data-state","aged");
+ await page.clock.runFor(11_000);
+ await expect(age).toHaveAttribute("data-state","aged");
+ cpu=67;stamp=await page.evaluate(()=>Date.now());
+ await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+ await expect(processor.getByText("67%",{exact:true})).toBeVisible();
+ await expect(age).toHaveAttribute("data-state","fresh");
+ await expect(processor.getByText("Fixture CPU",{exact:true})).toBeVisible();
 });

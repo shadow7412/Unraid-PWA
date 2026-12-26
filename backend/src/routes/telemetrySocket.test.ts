@@ -37,7 +37,8 @@ it("authenticated shared WebSocket scheduler sends immediate real snapshots, iso
          res.statusCode=503;res.end(JSON.stringify({errors:[{message:"fixture optional resolver unavailable"}]}));return;
        case "DashboardBoard":data={info:{baseboard:{version:"Fixture version",memSlots:4}}};break;
        case "DashboardCase":data={info:{display:{case:null}}};break;
-       case "DashboardInterfaces":data={info:{networkInterfaces:[]}};break;
+       case "DashboardInterfacesCompatible":data={info:{devices:{network:[]}}};break;
+       case "DashboardUptime":data={info:{os:{uptime:100}}};break;
        case "DashboardGpu":data={info:{devices:{gpu:[]}}};break;
        case "DashboardCpuPackage":data={info:{cpu:{packages:{totalPower:45}}}};break;
        case "Docker":data={docker:{containers:[{id:"a",names:["/fixture"],image:"fixture/app",state:"RUNNING"}]}};break;

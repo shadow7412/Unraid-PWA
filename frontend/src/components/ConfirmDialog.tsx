@@ -4,11 +4,14 @@ type Props = {
   open: boolean;
   title: string;
   message: string;
+  confirmLabel?:string;
+  confirmDisabled?:boolean;
+  cancelDefault?:boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, onConfirm, onCancel }: Props) {
+export function ConfirmDialog({ open, title, message, confirmLabel="Confirm",confirmDisabled=false,cancelDefault=false,onConfirm, onCancel }: Props) {
   if (!open) {
     return null;
   }
@@ -27,10 +30,10 @@ export function ConfirmDialog({ open, title, message, onConfirm, onCancel }: Pro
         <h3>{title}</h3>
         <p>{message}</p>
         <div className="actions">
-          <button className="secondary" onClick={onCancel}>
+          <button className="secondary" autoFocus={cancelDefault} onClick={onCancel}>
             Cancel
           </button>
-          <button onClick={onConfirm}>Confirm</button>
+          <button disabled={confirmDisabled} onClick={onConfirm}>{confirmLabel}</button>
         </div>
       </div>
     </div>

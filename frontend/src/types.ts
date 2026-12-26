@@ -10,7 +10,7 @@ export type NativeDashboard = {
   system: { manufacturer: string; model: string; version: string; architecture: string; uefi: boolean | null };
   board: { version: string; memorySlots: number | null; maximumMemory: string };
   cpu: { socket: string; minGhz: number | null; maxGhz: number | null; logicalLoads: Array<number | null>; packagePowerW: number | null; packageTempC: number | null };
-  interfaces: Array<{ name: string; description: string; speedMbps: number | null; mtu: number | null; duplex: string; state: string; virtual: boolean; primary: boolean; ipv4: string[] }> | null;
+  interfaces: Array<{ name: string; description: string; speedMbps: number | null; mtu: number | null; duplex: string; state: string; virtual: boolean|null; primary: boolean|null; ipv4: string[] }> | null;
   gpu: Array<{id:string;vendor:string;type:string;product:string}> | null;
   apiIdentity: string;
   diskLocations: DiskLocationGroup[] | null;
@@ -237,4 +237,4 @@ export type ArrayAction = "start" | "stop";
 export type PendingAction =
   | { target: "docker"; id: string; action: DockerAction }
   | { target: "vm"; id: string; action: VmAction }
-  | { target: "array"; action: ArrayAction };
+  | { target: "array"; action: ArrayAction; serverId:string; profileKey:string };

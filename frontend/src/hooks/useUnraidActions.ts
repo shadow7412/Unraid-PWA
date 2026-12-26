@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useRef,useState,type Dispatch,type SetStateAction } from "react";
 import { callApi, getCsrfFromCookie, isApiAbortError } from "../api";
 import type { PendingAction, ServerRecord } from "../types";
 
@@ -44,6 +44,8 @@ type UseUnraidActionsInput = {
 };
 
 export function useUnraidActions(input: UseUnraidActionsInput) {
+  const arrayRunning=useRef(false);
+  const [arrayActionRunning,setArrayActionRunning]=useState(false);
   async function runSetupConnectionTest(): Promise<{ scopes: string[]; missingScopes: string[] } | null> {
     const test = await callApi<ConnectionTestResponse>("/api/servers/test", {
       method: "POST",
@@ -145,27 +147,36 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
       return;
     }
 
+    const action=input.pendingAction;
+    if(action.target==="array"){
+      if(arrayRunning.current||action.serverId!==input.activeServerId)return;
+      arrayRunning.current=true;setArrayActionRunning(true);
+      // The confirmation has now been submitted, so it must not look cancellable.
+      input.setPendingAction(null);
+    }
     const csrf = getCsrfFromCookie();
 
     try {
       const endpoint =
-        input.pendingAction.target === "docker"
-          ? `/api/docker/${input.pendingAction.id}/${input.pendingAction.action}`
-          : input.pendingAction.target === "vm"
-            ? `/api/vms/${input.pendingAction.id}/${input.pendingAction.action}`
-            : `/api/array/${input.pendingAction.action}`;
+        action.target === "docker"
+          ? `/api/docker/${action.id}/${action.action}`
+          : action.target === "vm"
+            ? `/api/vms/${action.id}/${action.action}`
+            : `/api/array/${action.action}`;
 
       await callApi(endpoint, {
         method: "POST",
-        headers: { "x-csrf-token": csrf ?? "" },
+        headers: { "x-csrf-token": csrf ?? "",...(action.target==="array"?{"x-unraid-server-id":action.serverId}:{}) },
       });
 
-      input.setMessage(`${input.pendingAction.target} ${input.pendingAction.action} requested.`);
+      input.setMessage(`${action.target} ${action.action} requested.`);
+      if(action.target==="array")input.setReloadNonce(n=>n+1);
     } catch (error) {
       input.setMessage(error instanceof Error ? error.message : "Action failed.");
       input.setMessageVariant("error");
     } finally {
-      input.setPendingAction(null);
+      if(action.target==="array"){arrayRunning.current=false;setArrayActionRunning(false);}
+      else input.setPendingAction(null);
     }
   }
 
@@ -333,6 +344,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
     handleSetup,
     handleTestConnection,
     runAction,
+    arrayActionRunning,
     activateServer,
     renameServerById,
     setServerTrustSelfSigned,

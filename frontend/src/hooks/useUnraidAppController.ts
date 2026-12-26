@@ -246,6 +246,7 @@ export function useUnraidAppController() {
     missingScopes,
     canWriteFromServer,
     activeServerId,
+    profileKey,
     servers,
     themeMode,
     accentColor,

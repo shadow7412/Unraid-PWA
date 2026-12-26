@@ -12,6 +12,8 @@ type Setup = {
   redirect?: boolean;
   initialSshConfigured?: boolean;
   allTabs?:boolean;
+  serverName?:string;
+  multipleServers?:boolean;
 };
 async function fixture(page: Page, config: Setup = {}) {
   const baseUrl = config.baseUrl ?? "http://internal.example.test:8000";
@@ -20,7 +22,7 @@ async function fixture(page: Page, config: Setup = {}) {
   const row = { id:"a".repeat(64), name:config.name ?? "Exact_Container", status:config.status ?? "running",
     stateLabel:"RUNNING", image:"example/demo:stable", iconUrl:"", network:"bridge", endpoint:"https://untrusted.example.test",
     ports:"-",createdAt:"-",autoStart:true };
-  const server = { id:"demo",name:"Demo", baseUrl, accentColor:"orange", trustSelfSigned:false, createdAt:"-" };
+  const server = { id:"demo",name:config.serverName??"Demo", baseUrl, accentColor:"orange", trustSelfSigned:false, createdAt:"-" };
   await routes.route("**/api/**", async route => {
     const url=new URL(route.request().url());
     const check = url.searchParams.has("terminalCheck");
@@ -39,7 +41,7 @@ async function fixture(page: Page, config: Setup = {}) {
     }
     const payloads:Record<string,unknown> = {
       "/api/servers/status": {configured:true,...server, id:check && config.changedServer?.() ? "other" : server.id, scopes:config.write===false?["read:docker"]:["docker:update_any"], canWrite:config.write!==false },
-      "/api/servers": {activeServerId:server.id,servers:[server]},
+      "/api/servers": {activeServerId:server.id,servers:config.multipleServers?[server,{...server,id:"other",name:"Other fixture server",baseUrl:"http://other.invalid"}]:[server]},
       "/api/settings/app": {themeMode:"dark",accentColor:"orange"},
       "/api/overview": dashboardSnapshot({ cpuPercent:0,memoryPercent:0,parity:{status:"unknown"},lastParityCheck:{},ups:{devices:[]},unreadNotifications:{total:0},notifications:[],accessUrls:[] }),
       "/api/array":{devices:[]}, "/api/shares":{shares:[]}, "/api/vms":{vms:[]},
@@ -127,6 +129,95 @@ test("host opens an in-app terminal even when the API uses internal HTTP",async(
   await expect.poll(()=>recorded.filter(x=>x==="closed").length).toBe(2);
 });
 
+test("desktop uses one compact top ribbon on Dashboard and Terminal, preserving the shell across responsive layout changes",async({page})=>{
+  await page.setViewportSize({width:1280,height:800});
+  const recorded=await fixture(page);
+  const ribbon=page.locator(".desktop-ribbon");
+  const terminal=page.getByLabel("Interactive terminal");
+  const layout=async()=>page.evaluate(()=>{
+    const box=(selector:string)=>{
+      const {x,y,width,height}=document.querySelector(selector)!.getBoundingClientRect();
+      return{x,y,width,height,right:x+width,bottom:y+height};
+    };
+    return {ribbon:box(".desktop-ribbon"),nav:box(".desktop-ribbon .tabbar"),name:box(".ribbon-server-name"),cog:box(".desktop-ribbon .circle-button")};
+  });
+  await expect(ribbon).toHaveCount(1);
+  await expect(page.locator(".header")).toHaveCount(1);
+  await expect(page.locator(".tabbar")).toHaveCount(1);
+  await expect(ribbon.getByRole("heading",{name:"Demo",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Settings",exact:true})).toHaveCount(1);
+  const dash=await layout();
+  expect(dash.ribbon.y).toBeLessThan(20);
+  expect(dash.ribbon.height).toBeLessThan(60);
+  expect(dash.nav.right).toBeLessThanOrEqual(dash.name.x);
+  expect(dash.name.right).toBeLessThan(dash.cog.x);
+  expect(dash.cog.right).toBeGreaterThan(1200);
+
+  await ribbon.getByRole("button",{name:"Terminal",exact:true}).click();
+  await expect(terminal).toBeVisible();
+  await expect.poll(()=>recorded.filter(x=>x.includes("/terminal-api/ws?")).length).toBe(1);
+  await expect(ribbon.getByRole("heading",{name:"Demo",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Settings",exact:true})).toHaveCount(1);
+  await expect(page.locator(".tabbar")).toHaveCount(1);
+  await expect(page.getByRole("group",{name:"Touch terminal keys"})).toBeHidden();
+  const shell=await terminal.boundingBox(), top=await layout();
+  expect(top.ribbon.y).toBeCloseTo(dash.ribbon.y,0);
+  expect(top.ribbon.height).toBeCloseTo(dash.ribbon.height,0);
+  expect(shell!.y).toBeGreaterThanOrEqual(top.ribbon.bottom);
+  expect(shell!.height).toBeGreaterThan(700);
+  expect(shell!.y+shell!.height).toBeGreaterThan(780);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight)).toBe(true);
+
+  // The desktop cog opens normal Settings without remounting the current shell.
+  await ribbon.getByRole("button",{name:"Settings",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Settings"})).toBeVisible();
+  await page.getByRole("button",{name:"Close settings dialog"}).click();
+  await expect.poll(()=>recorded.filter(x=>x.includes("/terminal-api/ws?")).length).toBe(1);
+  expect(recorded).not.toContain("closed");
+  await page.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.type("desktop");
+  await expect.poll(()=>recorded.filter(x=>x.startsWith("input:")).map(x=>x.slice(6)).join("")).toContain("desktop");
+
+  // Resize the same active tab through the existing mobile/desktop breakpoint.
+  await page.setViewportSize({width:700,height:500});
+  await expect(page.locator(".header")).toHaveCount(0);
+  await expect(terminal).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.style.getPropertyValue("--terminal-viewport-height"))).toBe("500px");
+  const narrow=await terminal.boundingBox(), footer=await page.locator(".tabbar").boundingBox();
+  expect(narrow!.y+narrow!.height).toBeLessThanOrEqual(footer!.y);
+  await page.setViewportSize({width:1280,height:800});
+  await expect(ribbon).toBeVisible();
+  await expect(terminal).toBeVisible();
+  expect(recorded.filter(x=>x.includes("/terminal-api/ws?"))).toHaveLength(1);
+  expect(recorded).not.toContain("closed");
+  await ribbon.getByRole("button",{name:"Dash",exact:true}).click();
+  await expect.poll(()=>recorded.filter(x=>x==="closed").length).toBe(1);
+  await expect(terminal).toHaveCount(0);
+});
+
+test("desktop ribbon retains multi-server switcher and status without duplicate host name or settings",async({page})=>{
+  await page.setViewportSize({width:940,height:760});
+  const name="A very long and descriptive fixture server name";
+  await fixture(page,{serverName:name,multipleServers:true});
+  const ribbon=page.locator(".desktop-ribbon");
+  const selector=ribbon.getByRole("button",{name});
+  await expect(selector).toBeVisible();
+  await expect(page.getByRole("button",{name:"Settings",exact:true})).toHaveCount(1);
+  await expect(ribbon.locator(".header-status")).toBeVisible();
+  await expect(ribbon.locator(".server-switcher-label")).toHaveCount(1);
+  await expect(ribbon.locator(".header-title-stack")).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await selector.click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await expect(page.getByRole("option",{name:"Other fixture server"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await ribbon.getByRole("button",{name:"Terminal",exact:true}).click();
+  await expect(page.getByLabel("Interactive terminal")).toBeVisible();
+  await expect(selector).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
 test("container console is scoped to exact immutable selected ID and closes on exit",async({page})=>{
   const recorded=await fixture(page);
   await page.getByRole("button",{name:"Docker",exact:true}).click();
@@ -205,6 +296,20 @@ test("terminal controls appear only after settings save; saved key is write-only
 
 test.describe("touch terminal",()=>{
   test.use({hasTouch:true,isMobile:true,viewport:{width:360,height:740}});
+  test("a wide touchscreen keeps the immersive terminal footer and extra keys",async({page})=>{
+    await page.setViewportSize({width:1280,height:800});
+    await fixture(page);
+    await page.getByRole("button",{name:"Terminal",exact:true}).tap();
+    await expect(page.getByLabel("Interactive terminal")).toBeVisible();
+    await expect(page.locator(".header")).toHaveCount(0);
+    await expect(page.getByRole("group",{name:"Touch terminal keys"})).toBeVisible();
+    const terminal=await page.getByLabel("Interactive terminal").boundingBox();
+    const keys=await page.getByRole("group",{name:"Touch terminal keys"}).boundingBox();
+    const footer=await page.locator(".tabbar").boundingBox();
+    expect(terminal!.height).toBeGreaterThan(650);
+    expect(terminal!.y+terminal!.height).toBeLessThanOrEqual(keys!.y);
+    expect(keys!.y+keys!.height).toBeLessThanOrEqual(footer!.y);
+  });
   test("raw input ignores spelling replacements; key bar preserves terminal focus and sends exact bytes",async({page})=>{
     const recorded=await fixture(page);
     await page.getByRole("button",{name:"Terminal",exact:true}).tap();

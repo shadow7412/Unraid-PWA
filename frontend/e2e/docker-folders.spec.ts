@@ -197,7 +197,7 @@ test("startup waits for configured status, without first-run flash", async ({pag
   await expect(page.getByText("Connecting to Unraid",{exact:true})).toBeVisible();
   await expect(page.getByText("First run setup",{exact:true})).toHaveCount(0);
   resolve();
-  await expect(page.getByRole("button",{name:/docker/i})).toBeVisible();
+  await expect(page.locator("nav.tabbar").getByRole("button",{name:"Docker",exact:true})).toBeVisible();
   await expect(page.getByText("First run setup",{exact:true})).toHaveCount(0);
 });
 

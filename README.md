@@ -252,8 +252,8 @@ remain explicitly unavailable.
 ### Physical drive bays
 
 Storage can show an optional shared chassis map. Start with **Configure bays**,
-choose the actual number of displayed columns, add only bays that physically
-exist, and assign each bay a serial from the native disk inventory. This does not
+enter the actual chassis rows and columns to generate numbered bays,
+and assign each bay a serial from the native disk inventory. This does not
 change Unraid array assignments. Logical disk numbers and Linux device paths are
 not physical locations; a changed path never changes a saved serial assignment.
 
@@ -263,7 +263,7 @@ All browsers using that saved server read the same layout. Editing requires the
 existing authenticated owner broker status check and CSRF protection; a
 concurrent edit cannot overwrite a newer revision. No extra credential or
 SQLite service is required. Inventory is read on opening a
-configured map, opening the editor, or explicitly refreshing; the displayed
-timestamp is the observation time. Unavailable and unmapped disks remain visible.
+configured map, opening the editor, or explicitly refreshing; the compact age indicator appears only when an inventory sample is stale.
+Unavailable and unmapped disks remain visible.
 The native disk inventory uses the existing server API read scope, not SSH, a new
 credential or the Disk Location plugin.
