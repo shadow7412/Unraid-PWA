@@ -19,14 +19,11 @@ const url = process.env.UNRAID_MCP_BASE_URL;
 if (!url) throw new Error("UNRAID_MCP_BASE_URL is required");
 const apiKey = await readSecret("UNRAID_MCP_API_KEY_FILE");
 const bearer = await readSecret("UNRAID_MCP_BEARER_FILE");
-const names = new Set(
-  (process.env.UNRAID_MCP_WRITE_CONTAINERS ?? "")
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean),
-);
-if (names.has("*")) throw new Error("Wildcards are not permitted in the write allowlist");
-const manager = new DockerManagement(createGraphqlClient(url, apiKey, fetch, process.env.UNRAID_MCP_LOCAL_HTTP === "true"), names);
+const writesEnabled = process.env.UNRAID_MCP_WRITES === "true";
+const selfName = process.env.UNRAID_MCP_SELF_CONTAINER;
+if (writesEnabled && (!selfName || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(selfName)))
+  throw new Error("Write-enabled MCP requires its exact UNRAID_MCP_SELF_CONTAINER name");
+const manager = new DockerManagement(createGraphqlClient(url, apiKey, fetch, process.env.UNRAID_MCP_LOCAL_HTTP === "true"), selfName);
 let templates: TemplateStore | undefined;
 const root = process.env.UNRAID_MCP_TEMPLATE_ROOT,
   mapFile = process.env.UNRAID_MCP_TEMPLATE_MAP_FILE;
@@ -62,7 +59,7 @@ const origins = new Set(
     .filter(Boolean),
 );
 const auditPath = process.env.UNRAID_MCP_AUDIT_FILE;
-if ((names.size > 0 || process.env.UNRAID_MCP_TEMPLATE_WRITE === "true") && !auditPath)
+if ((writesEnabled || process.env.UNRAID_MCP_TEMPLATE_WRITE === "true") && !auditPath)
   throw new Error("Write operations need a private UNRAID_MCP_AUDIT_FILE");
 const audit = auditPath
   ? async (entry: { action: string; name: string; result: "requested" | "ok" | "failed" }) => {
@@ -84,7 +81,7 @@ const audit = auditPath
 const app = createManagementApp({
   manager,
   templates,
-  allowedWriteNames: names,
+  writesEnabled,
   bearer,
   origins,
   audit,

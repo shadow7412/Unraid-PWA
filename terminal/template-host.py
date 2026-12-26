@@ -312,7 +312,7 @@ def wait_running_health(engine,id,config):
         check(time.monotonic()<deadline,"Replacement health check did not become healthy")
         time.sleep(min(1,max(.1,interval)))
 
-def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
+def save(engine,request,root,lock_root=pathlib.Path("/tmp"),*,pinned_image=None,after_health=None):
     id=request["id"]
     old,p,data=old_data(engine,id,root)
     name=old["Name"].lstrip("/")
@@ -329,6 +329,11 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
         check(0<len(staged)<=MAX_BYTES,"Staged template exceeds editor response capacity")
         check(bool(request["adopt"])==adopt,"Template state changed")
         changes=request["changes"]
+    if pinned_image is not None:
+        # Internal host-adapter entry point only; handle() never accepts it
+        # from the web editor request body. The caller already verifies the
+        # exact approved immutable image and staged Repository-only patch.
+        check(not updating and not adopt and changes==[{"kind":"repository","value":pinned_image}],"Invalid pinned-image transaction")
     cfg,host=patch_runtime(old,changes,adopt);networks=network_payload(old)
     first_conflicts=conflicts(engine,old,host)
     if first_conflicts:raise Collision(first_conflicts)
@@ -339,7 +344,13 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
         except BlockingIOError:raise Reject("Another container edit is in progress")
         check(revision(engine.inspect(id))==request["revision"] and template_bytes(p)==data,"Container or template changed; reopen editor")
         prior_image=engine.image(old["Config"]["Image"])
-        if updating:
+        if pinned_image is not None:
+            engine.pull(pinned_image)
+            image=engine.image(pinned_image)
+            check(image is not None and pinned_image.rsplit("@",1)[-1] in image_digests(image),"Approved immutable image did not resolve after pull")
+            check(engine.image(old["Image"]) is not None,"Previous image no longer available for rollback")
+            expected_image=image["Id"]
+        elif updating:
             remote=available_update(engine,old)
             check(remote is not None,"Update availability changed; refresh Docker")
             engine.pull(cfg["Image"])
@@ -387,6 +398,7 @@ def save(engine,request,root,lock_root=pathlib.Path("/tmp")):
                     original=next((m for m in old["Mounts"] if m["Destination"]==c["target"]),None)
                     rw=c["mode"]=="rw" if c["kind"]=="add" else bool(original and original["RW"])
                     check(actual[0]["RW"]==rw,"Replacement path access differs from request")
+            if after_health is not None:after_health()
             if not updating:
                 atomic_write(p,staged,data);committed=True
             check(template_bytes(p)==staged,"Saved template failed verification")

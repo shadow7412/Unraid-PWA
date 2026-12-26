@@ -28,7 +28,7 @@ test("fixed API URL and header, no redirects or upstream secret leak", async () 
   assert.throws(() => createGraphqlClient("http://example.test", "secret"), /HTTPS/);
   assert.throws(() => createGraphqlClient("https://example.test/other", "secret"), /origin/);
 });
-test("allowlist exact target and revision; unsupported and stale operations never write", async () => {
+test("exact existing target and revision; unsupported and stale operations never write", async () => {
   let current = { ...container },
     mutations = 0;
   const gql: Graphql = async <T>(query: string) => {
@@ -42,8 +42,12 @@ test("allowlist exact target and revision; unsupported and stale operations neve
     if (query.includes("start(id")) current = { ...current, state: "RUNNING" };
     return { docker: { stop: current, start: current, updateContainer: current } } as T;
   };
-  const manager = new DockerManagement(gql, new Set(["fixture"]));
-  await assert.rejects(() => manager.preview("fixt", "update"), /not enabled/);
+  const manager = new DockerManagement(gql, "mcp-self");
+  await assert.rejects(() => manager.preview("fixt", "update"), /exact name/);
+  await assert.rejects(() => manager.preview("--all", "stop"), /Invalid exact/);
+  current = {...current, names:["/fixture","/mcp-self"]};
+  await assert.rejects(() => manager.preview("fixture", "stop"), /service itself/);
+  current = {...current, names:["/fixture"]};
   const plan = await manager.preview("fixture", "update");
   current = { ...current, imageId: "sha256:new" };
   await assert.rejects(() => manager.execute("fixture", "update", plan.revision), /changed/);
