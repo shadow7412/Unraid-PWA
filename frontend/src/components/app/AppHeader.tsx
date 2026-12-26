@@ -2,6 +2,7 @@ import { Check, ChevronDown, Settings } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ServerRecord, Tab } from "../../types";
+import {PwaUpdateControls} from "../PwaUpdate";
 
 const TAB_LABELS: Record<string, string> = {
   overview: "Unraid",
@@ -24,6 +25,7 @@ type AppHeaderProps = {
   activeServerId: string | null;
   onActivateServer: (id: string) => void;
   onOpenSettings: () => void;
+  showPwaUpdate: boolean;
 };
 
 export function AppHeader({
@@ -38,6 +40,7 @@ export function AppHeader({
   activeServerId,
   onActivateServer,
   onOpenSettings,
+  showPwaUpdate,
 }: AppHeaderProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherRef = useRef<HTMLDivElement | null>(null);
@@ -203,6 +206,7 @@ export function AppHeader({
               {status}
             </div>
           ):switcher}
+          {showPwaUpdate&&<PwaUpdateControls header/>}
           {setupDone&&(
             <button className="circle-button" type="button" aria-label="Settings" onClick={onOpenSettings}>
               <Settings size={18}/>

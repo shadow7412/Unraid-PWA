@@ -37,11 +37,16 @@ const payloads:Record<string,unknown>={
   "/api/settings/app":{themeMode:"dark",accentColor:"#ea580c"},
   "/api/overview":{overview:{serverName:profile.name,cpuPercent:31,availability:{cpu:true}},sections:{identity:{state:"ready",updatedAt:Date.now()},totals:{state:"ready",updatedAt:Date.now()}},refreshing:false},
   "/api/docker":{serverId:profile.id,summary:{running:1,stopped:0},containers:[container],organizer:null},
+  "/api/array":{state:"STARTED",capacity:{used:"2 TB",free:"6 TB",total:"8 TB",usagePercent:25},devices:[],parity:{status:"completed",progress:100,errors:0,running:false}},
+  "/api/array/bays":{serverId:profile.id,revision:null,layout:{columns:1,bays:[]}},
+  "/api/array/bays/access":{canEdit:false},
+  "/api/shares":{shares:[]},
+  "/api/vms":{summary:{running:0,stopped:0,paused:0,other:0},vms:[]},
   "/terminal-api/status":{host:true,container:true},
   "/terminal-api/settings":{configured:false},
 };
 
-async function originFixture(context:BrowserContext){
+async function originFixture(context:BrowserContext,multipleServers=false){
   let selected=distA,offline=false,failInstall=false,ignoreActivation=false,reads=0,failedAssets=0;
   let terminalOpens=0,terminalCloses=0;
   const inputs:string[]=[];
@@ -50,7 +55,7 @@ async function originFixture(context:BrowserContext){
     const url=new URL(req.url??"/","http://fixture.test"),p=url.pathname;
     const send=(type:string,body:string|Buffer)=>{res.setHeader("content-type",type);res.setHeader("cache-control","no-store");res.end(body);};
     if(p.startsWith("/api/")||p.startsWith("/terminal-api/")){
-      send("application/json",JSON.stringify(payloads[p]??{}));return;
+      send("application/json",JSON.stringify(multipleServers&&p==="/api/servers"?{activeServerId:profile.id,servers:[profile,{...profile,id:"second",name:"A second synthetic server with a long name"}]}:payloads[p]??{}));return;
     }
     if(Object.values(PAGE_PATHS).includes(p)||p==="/container-tool"){
       reads++; // Workbox forwards navigations with Sec-Fetch-Dest: empty; precache uses /index.html.
@@ -138,6 +143,68 @@ test("real new worker waits for a visible Update now prompt, applies only once, 
     await installed(page,revisionB);
     await expect(update(page)).toHaveCount(0);
     expect(f.reads()).toBe(2);
+  }finally{await f.close();}
+});
+
+test("actual waiting worker presents the update beside Settings on normal headers at phone and desktop widths",async({page,context})=>{
+  const f=await originFixture(context);
+  try{
+    await initial(page,f.origin);
+    f.deploy();await check(page);
+    await expect(update(page)).toBeVisible();
+    for(const width of [320,940,1440]){
+      await page.setViewportSize({width,height:850});
+      for(const tab of ["Dash","Storage","Shares","Docker","VM"]){
+        await page.getByRole("link",{name:tab,exact:true}).click();
+        const header=page.locator("header.header");
+        const button=header.getByRole("button",{name:"Update now",exact:true});
+        const settings=header.getByRole("button",{name:"Settings",exact:true});
+        await expect(button, `${width}px ${tab} header update`).toBeVisible();
+        await expect(page.getByRole("button",{name:"Update now",exact:true}), `${width}px ${tab} update count`).toHaveCount(1);
+        await expect(settings).toBeVisible();
+        expect(await button.evaluate(el=>el.closest(".pwa-update-header")?.nextElementSibling?.getAttribute("aria-label")), `${width}px ${tab}`).toBe("Settings");
+        const [u,c,h]=await Promise.all([button.boundingBox(),settings.boundingBox(),header.boundingBox()]);
+        expect(u&&c&&h).toBeTruthy();
+        expect(u!.x+u!.width).toBeLessThanOrEqual(c!.x);
+        expect(c!.x+c!.width).toBeLessThanOrEqual(h!.x+h!.width+1);
+        expect(Math.abs((u!.y+u!.height/2)-(c!.y+c!.height/2))).toBeLessThan(2);
+        expect(await header.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+        if(width<940){
+          const title=await header.locator(".header-title-stack").boundingBox();
+          expect(title!.x+title!.width).toBeLessThanOrEqual(u!.x);
+        }
+      }
+    }
+    // Full host terminal retains the original behavior: no update button in its
+    // immersive/ribbon header and no forced reload.
+    await page.getByRole("link",{name:"Terminal",exact:true}).click();
+    await expect(page.getByLabel("Interactive terminal")).toBeVisible();
+    await expect(update(page)).toHaveCount(0);
+    expect(f.reads()).toBe(1);
+    await page.getByRole("link",{name:"Dash",exact:true}).click();
+    await expect(update(page)).toBeVisible();
+  }finally{await f.close();}
+});
+
+test("narrow header keeps update, Settings and multiple-server switcher readable without overlap",async({page,context})=>{
+  await page.setViewportSize({width:320,height:850});
+  const f=await originFixture(context,true);
+  try{
+    await initial(page,f.origin);
+    f.deploy();await check(page);
+    const header=page.locator("header.header");
+    const switcher=header.getByRole("button",{name:profile.name});
+    const button=header.getByRole("button",{name:"Update now",exact:true});
+    const settings=header.getByRole("button",{name:"Settings",exact:true});
+    await expect(button).toBeVisible();
+    await expect(switcher).toBeVisible();
+    const [t,s,u,c,h]=await Promise.all([header.locator(".header-title-stack").boundingBox(),switcher.boundingBox(),button.boundingBox(),settings.boundingBox(),header.boundingBox()]);
+    expect(t!.y+t!.height).toBeLessThanOrEqual(s!.y);
+    expect(s!.x+s!.width).toBeLessThanOrEqual(u!.x);
+    expect(u!.x+u!.width).toBeLessThanOrEqual(c!.x);
+    expect(c!.x+c!.width).toBeLessThanOrEqual(h!.x+h!.width+1);
+    await switcher.click();
+    await expect(page.getByRole("option",{name:"A second synthetic server with a long name"})).toBeVisible();
   }finally{await f.close();}
 });
 

@@ -1,7 +1,7 @@
 import {RefreshCw} from "lucide-react";
 import {applyPwaUpdate,checkForPwaUpdate,installedBuild,retryPwaUpdate,usePwaUpdate} from "../lib/pwaUpdates";
 
-export function PwaUpdateControls({settings=false}:{settings?:boolean}) {
+export function PwaUpdateControls({settings=false,header=false}:{settings?:boolean;header?:boolean}) {
   const state=usePwaUpdate();
   const actionable=state.phase==="available"||state.phase==="reload-ready";
   const busy=state.phase==="applying";
@@ -17,10 +17,10 @@ export function PwaUpdateControls({settings=false}:{settings?:boolean}) {
     !state.online?"Offline. Reconnect to check for updates.":
     state.phase==="starting"?"Preparing the update service…":"No update available.";
 
-  return <div className={settings?"pwa-update-settings":"pwa-update-notice"} role={settings?undefined:"status"}>
+  return <div className={settings?"pwa-update-settings":header?"pwa-update-header":"pwa-update-notice"} role={settings?undefined:"status"}>
     {settings&&<div className="pwa-installed-build"><strong>Installed build</strong><code>{installedBuild}</code></div>}
     <div className="pwa-update-copy">
-      <span>{status}</span>
+      <span className={header&&actionable?"pwa-update-announcement":undefined}>{status}</span>
       {waitingForTerminal&&<small>Close the terminal before updating.</small>}
       {actionable&&!state.online&&<small>Reconnect before updating.</small>}
     </div>
