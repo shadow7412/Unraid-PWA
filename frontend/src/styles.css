@@ -1479,6 +1479,9 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
   white-space:nowrap; overflow:hidden; text-overflow:ellipsis; opacity:.75;
 }
 .dashboard-card-age[data-state="fresh"] { visibility:hidden; }
+.dashboard-sensor-value {display:inline-flex;align-items:center;gap:.35rem;white-space:nowrap}
+.dashboard-sensor-age {display:inline-block;width:3.5rem;text-align:right;font-size:.7rem;opacity:.75}
+.dashboard-sensor-age[data-state="fresh"] {visibility:hidden}
 .header-status-retry {
   font-size:inherit; line-height:inherit; padding:0 .25rem; margin:0; color:inherit;
   background:transparent; border:0; box-shadow:none; text-decoration:underline;
@@ -1570,9 +1573,10 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .storage-device-details {display:grid;grid-template-columns:auto minmax(0,1fr);gap:.2rem .6rem;margin:.35rem 0 0;padding:.4rem .15rem;border-top:1px solid #8883;font-size:.85rem}
 .storage-device-details dd {margin:0;overflow-wrap:anywhere}
 .storage-device-details dt {opacity:.75}
-.bay-actions {display:flex;gap:.4rem}
+.bay-actions {display:flex;gap:.4rem;align-items:center}
+.bay-age {width:4rem;flex:0 0 4rem}
+.bay-age[data-state="unavailable"] {color:#ef7777}
 .bay-empty {flex-wrap:wrap;gap:.5rem}
-.bay-caption {display:block;margin:.3rem 0 .55rem}
 .bay-map-scroll {overflow-x:auto}
 .bay-grid {display:grid;gap:.4rem}
 .bay-grid.unmapped {grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
@@ -1583,15 +1587,12 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .bay-unmapped > summary {cursor:pointer;font-weight:600;margin-bottom:.35rem}
 .bay-editor {border-top:1px solid #8885;margin-top:.65rem;padding-top:.65rem;display:flex;flex-direction:column;gap:.65rem}
 .bay-editor h3 {margin:0}
-.bay-editor > label {display:flex;align-items:center;gap:.5rem}
-.bay-editor > label input {width:6rem}
-.bay-editor-list {display:grid;gap:.4rem}
-.bay-editor-row {display:grid;grid-template-columns:minmax(5rem,1fr) minmax(6rem,2fr) auto auto auto;gap:.35rem;align-items:center}
-.bay-editor-row input,.bay-editor-row select {min-width:0;width:100%}
+.bay-dimensions {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.bay-dimensions label {display:flex;align-items:center;gap:.35rem}
+.bay-dimensions input {width:4.5rem}
+.bay-editor-cell select {width:100%;min-width:0}
 @media(max-width:620px){
  .storage-device > summary {grid-template-columns:1.25rem minmax(0,1fr) auto minmax(3rem,4.5rem);gap:.3rem}
  .storage-device-meta span {font-size:.72rem}
  .storage-device-usage {font-size:.72rem}
- .bay-editor-row {grid-template-columns:repeat(3,minmax(0,1fr))}
- .bay-editor-row input,.bay-editor-row select {grid-column:1/-1}
 }

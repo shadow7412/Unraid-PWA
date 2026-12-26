@@ -37,11 +37,28 @@ export function mapNativeDashboard(core: unknown, extras: unknown, locations: Di
   const c=obj(core), x=obj(extras), info=obj(x.info), hardware=obj(info.system), board=obj(info.baseboard), cpu=obj(info.cpu), os=obj(info.os), packs=obj(cpu.packages);
   const primary=text(obj(info.primaryNetwork).name);
   const ifaceValue=info.networkInterfaces;
-  const interfaces=Array.isArray(ifaceValue)?array(ifaceValue).map(obj).filter(row=>text(row.name)&&row.internal!==true).map(row=>({
-    name:text(row.name), description:text(row.description), speedMbps:positive(row.speed), mtu:positive(row.mtu),
-    duplex:text(row.duplex), state:text(row.operstate)||text(row.status), virtual:row.virtual===true,
-    primary:text(row.name)===primary, ipv4:array(row.ipv4Addresses).map(a=>text(obj(a).address)).filter(Boolean),
-  })).sort((a,b)=>Number(b.primary)-Number(a.primary)||Number(a.virtual)-Number(b.virtual)||a.name.localeCompare(b.name,undefined,{numeric:true})):null;
+  const compatible=obj(info.devices).network;
+  const linkSpeed=(value:unknown):number|null=>{
+    const direct=positive(value);if(direct!==null)return direct;
+    const match=typeof value==="string"?/^([0-9]+(?:\.[0-9]+)?)\s*(Mbps|Mb\/s|Gbps|Gb\/s)$/i.exec(value.trim()):null;
+    return match&&Number(match[1])>0?Number(match[1])*(match[2].toLowerCase().startsWith("g")?1000:1):null;
+  };
+  const source=Array.isArray(ifaceValue)?ifaceValue:Array.isArray(compatible)?compatible:null;
+  const interfaces=source===null?null:source.map(obj).flatMap(row=>{
+    const name=text(row.name)||text(row.iface);
+    if(!name||row.internal===true||name==="lo")return [];
+    const isPrimary=primary?name===primary:false;
+    // Show physical links and meaningful host bonds/primary bridge only,
+    // never individual Docker bridges/veths. Unknown link traits stay unknown.
+    const bond=/^bond[0-9]+$/.test(name);
+    const physicalName=/^(?:eth[0-9]+|en[a-z0-9]+)$/.test(name);
+    if(!isPrimary&&!bond&&row.virtual!==false&&!(row.virtual==null&&physicalName))return [];
+    if(!isPrimary&&!bond&&/^(?:docker|veth|br-|virbr)/.test(name))return [];
+    return [{name,description:text(row.description)||[text(row.vendor),text(row.model)].filter(Boolean).join(" "),
+      speedMbps:linkSpeed(row.speed),mtu:positive(row.mtu),duplex:text(row.duplex),state:text(row.operstate)||text(row.status),
+      virtual:typeof row.virtual==="boolean"?row.virtual:null,primary:primary?isPrimary:null,
+      ipv4:array(row.ipv4Addresses).map(a=>text(obj(a).address)).filter(Boolean)}];
+  }).sort((a,b)=>Number(b.primary)-Number(a.primary)||Number(a.virtual)-Number(b.virtual)||a.name.localeCompare(b.name,undefined,{numeric:true}));
   const gpuValue=obj(info.devices).gpu;
   const gpu=Array.isArray(gpuValue)?array(gpuValue).map(obj).map(row=>({
     id:text(row.id), vendor:text(row.vendorname), type:text(row.type), product:text(row.productid),
