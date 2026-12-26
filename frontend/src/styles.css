@@ -1222,6 +1222,7 @@ button.docker-folder-toggle {
 button.docker-folder-toggle:disabled { opacity: 1; cursor: default; }
 .docker-folder-toggle svg { flex-shrink: 0; }
 .docker-folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.docker-folder-source { flex: none; font-size: .7rem; opacity: .8; }
 .docker-folder-count { font-size: 0.8rem; font-variant-numeric: tabular-nums; }
 .docker-folder-content { display:grid; gap:.45rem; margin-top:.42rem; padding-left:.5rem; border-left:1px solid rgba(var(--accent-rgb),.45); }
 .docker-search-count, .docker-empty { margin: 0.4rem 0.35rem; font-size: 0.82rem; }
