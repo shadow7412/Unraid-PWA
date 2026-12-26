@@ -23,6 +23,16 @@ export type NativeDashboard = {
   diskLocations: DiskLocationGroup[] | null;
 };
 
+export type PhysicalBayLayout = {
+  columns: number;
+  bays: Array<{id:string;label:string;serial:string}>;
+};
+export type PhysicalBayLayoutResponse = {
+  serverId:string;
+  revision:string|null;
+  layout:PhysicalBayLayout;
+};
+
 export type PhysicalDiskInventory = {
   serverId: string;
   updatedAt: number;

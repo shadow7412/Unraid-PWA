@@ -25,6 +25,21 @@ export function ownerFolderCookie(req:Request,env:NodeJS.ProcessEnv=process.env)
   if(host!==new URL(configured).host.toLowerCase())return undefined;
   return req.get("cookie");
 }
+/** The existing broker status endpoint verifies its owner assertion and
+ * Authelia session before returning 200. The status booleans merely describe
+ * SSH setup; owner authorization is independent of whether SSH is enabled. */
+export async function verifyOwnerAccess(server:StoredServer,cookie:string|undefined,
+  env:NodeJS.ProcessEnv=process.env,fetcher:typeof fetch=fetch):Promise<boolean>{
+  const base=origin(env);if(!base||!cookie)return false;
+  const url=new URL("/terminal-api/status",base);url.searchParams.set("server",server.id);
+  try{
+    const response=await fetcher(url,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(7000),
+      headers:{cookie,origin:base,"cache-control":"no-store"}});
+    if(response.status!==200){await response.body?.cancel();return false;}
+    const value=await response.json() as {host?:unknown;container?:unknown};
+    return typeof value.host==="boolean"&&typeof value.container==="boolean";
+  }catch{return false;}
+}
 function profileKey(server:StoredServer){return createHash("sha256").update(JSON.stringify([server.id,server.baseUrl,server.apiKey,server.trustSelfSigned,server.scopes])).digest("hex");}
 function cacheKey(server:StoredServer,cookie:string,base:string){
   // Never retain the original session cookie or API key in cache keys.

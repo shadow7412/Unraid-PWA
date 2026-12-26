@@ -1,4 +1,4 @@
-import {ownerFolderCookie} from "../services/ownerFolderView.js";
+import {ownerFolderCookie,verifyOwnerAccess} from "../services/ownerFolderView.js";
 import { Router, type Request, type Response } from "express";
 import { requireCsrf } from "../middleware/csrf.js";
 import { writeRateLimit } from "../middleware/writeRateLimit.js";
@@ -19,6 +19,7 @@ import {
   archiveNotification,
   fetchUnassigned,
   fetchPhysicalDiskInventory,
+  nativeProfileFingerprint,
   fetchDocker,
   readProgressiveDocker,
   fetchDockerIcon,
@@ -40,6 +41,7 @@ import {
   parseServerUpdateBody,
 } from "./requestValidation.js";
 
+import {physicalBayStore,parsePhysicalBayUpdate} from "../services/physicalBayStore.js";
 import {fetchSharedView,renewTelemetryLease,telemetryTicket} from "../services/telemetrySocket.js";
 
 export const apiRouter = Router();
@@ -399,6 +401,46 @@ apiRouter.get("/array/unassigned", async (req,res) => {
   if(!expected)return respondBadRequest(res,"Server ID required.");
   try { res.json(await fetchUnassigned(expected)); }
   catch(error){res.status(409).json({error:"Unable to read unassigned devices",detail:toErrorDetail(error)});}
+});
+
+apiRouter.get("/array/bays", async (req,res) => {
+  res.setHeader("Cache-Control","no-store");
+  try {
+    const server=await loadServer();
+    if(!server||req.get("x-unraid-server-id")!==server.id){res.status(409).json({error:"Active server changed."});return;}
+    const result=await physicalBayStore.get(server);
+    const current=await loadServer();
+    if(!current||nativeProfileFingerprint(current)!==nativeProfileFingerprint(server)){res.status(409).json({error:"Active server changed."});return;}
+    res.json(result);
+  }catch{res.status(500).json({error:"Saved physical bay layout unavailable."});}
+});
+
+apiRouter.get("/array/bays/access", async(req,res)=>{
+  res.setHeader("Cache-Control","no-store");
+  try{
+    const server=await loadServer();
+    if(!server||req.get("x-unraid-server-id")!==server.id){res.status(409).json({error:"Active server changed."});return;}
+    res.json({canEdit:await verifyOwnerAccess(server,ownerFolderCookie(req))});
+  }catch{res.json({canEdit:false});}
+});
+
+apiRouter.put("/array/bays",requireCsrf,writeRateLimit,async(req,res)=>{
+  res.setHeader("Cache-Control","no-store");
+  try{
+    const server=await loadServer();
+    if(!server||req.get("x-unraid-server-id")!==server.id){res.status(409).json({error:"Active server changed."});return;}
+    // Verify the existing owner-authenticated broker boundary every write;
+    // neither a browser-provided identity nor a previously cached check counts.
+    if(!await verifyOwnerAccess(server,ownerFolderCookie(req))){res.status(403).json({error:"Owner authorization required."});return;}
+    const parsed=parsePhysicalBayUpdate(req.body);
+    if(!parsed){respondBadRequest(res,"Invalid physical bay layout.");return;}
+    const expected=nativeProfileFingerprint(server);
+    const stillCurrent=async()=>{const current=await loadServer();return !!current&&nativeProfileFingerprint(current)===expected;};
+    const result=await physicalBayStore.update(server,parsed,stillCurrent);
+    if(result.status==="changed"){res.status(409).json({error:"Active server changed."});return;}
+    if(result.status==="conflict"){res.status(409).json({error:"Another device changed the saved bay layout. Review it before saving again."});return;}
+    res.json(result.current);
+  }catch{res.status(500).json({error:"Unable to save physical bay layout."});}
 });
 
 apiRouter.get("/array/physical", async (req,res) => {
