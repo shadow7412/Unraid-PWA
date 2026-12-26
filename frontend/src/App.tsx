@@ -228,12 +228,14 @@ export default function App() {
             consoleVisible={consoleVisible}
             logsEnabled={!app.offline && app.dataState==="ready" && app.docker?.serverId === app.activeServerId}
             nativeConsoleEnabled={terminalVerified && dataWrite && app.docker?.serverId === app.activeServerId}
+            nativeEditorEnabled={hostTerminalVisible&&terminalVerified&&app.docker?.serverId===app.activeServerId}
             canWriteControls={dataWrite&&app.docker?.serverId===app.activeServerId&&!app.docker?.inventoryStale}
             actionBusy={Boolean(app.dockerAction)}
             canDelete={canDelete}
             onRequestDelete={()=>{if(canDelete&&currentDelete)app.setPendingAction(currentDelete);}}
             pendingAction={app.dockerAction?.containerId===selectedDocker.id&&app.dockerAction.serverId===app.activeServerId?app.dockerAction.action:null}
             onClose={() => app.setDockerInfoOpenId(null)}
+            onTemplateSaved={()=>{app.setDockerInfoOpenId(null);app.refreshData();}}
             onRequestAction={(action) => {
               if(dataWrite&&app.activeServerId&&app.docker?.serverId===app.activeServerId&&!app.docker.inventoryStale&&!app.dockerAction)
                 void app.runDockerAction(app.activeServerId,selectedDocker.id,action);

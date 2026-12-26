@@ -1,0 +1,86 @@
+{
+  "revision": "ed2a4372d8060108374f27209de1d7ff45905f41be2c5d3293b7121db7442e08",
+  "name": "Example Media",
+  "repository": "ghcr.io/example/media:1.4",
+  "network": "bridge",
+  "preservedExtraParameters": true,
+  "rows": [
+    {
+      "type": "Port",
+      "target": "8080",
+      "name": "Web port",
+      "mode": "tcp",
+      "value": "8090",
+      "masked": false,
+      "advanced": false,
+      "required": true,
+      "editable": true
+    },
+    {
+      "type": "Path",
+      "target": "/config",
+      "name": "App data",
+      "mode": "rw",
+      "value": "/mnt/user/appdata/example-media",
+      "masked": false,
+      "advanced": false,
+      "required": true,
+      "editable": true
+    },
+    {
+      "type": "Path",
+      "target": "/media",
+      "name": "Library",
+      "mode": "ro",
+      "value": "/mnt/user/media",
+      "masked": false,
+      "advanced": false,
+      "required": false,
+      "editable": true
+    },
+    {
+      "type": "Variable",
+      "target": "TZ",
+      "name": "Timezone",
+      "mode": "",
+      "value": null,
+      "masked": true,
+      "advanced": false,
+      "required": false,
+      "editable": true
+    },
+    {
+      "type": "Variable",
+      "target": "API_TOKEN",
+      "name": "Access token",
+      "mode": "",
+      "value": null,
+      "masked": true,
+      "advanced": true,
+      "required": false,
+      "editable": true
+    },
+    {
+      "type": "Label",
+      "target": "org.opencontainers.image.description",
+      "name": "Service description",
+      "mode": "",
+      "value": "Example media service",
+      "masked": false,
+      "advanced": true,
+      "required": false,
+      "editable": true
+    },
+    {
+      "type": "Device",
+      "target": "/dev/dri",
+      "name": "Video device",
+      "mode": "",
+      "value": "/dev/dri",
+      "masked": false,
+      "advanced": true,
+      "required": false,
+      "editable": false
+    }
+  ]
+}

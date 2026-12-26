@@ -267,3 +267,37 @@ configured map, opening the editor, or explicitly refreshing; the compact age in
 Unavailable and unmapped disks remain visible.
 The native disk inventory uses the existing server API read scope, not SSH, a new
 credential or the Disk Location plugin.
+
+### Docker template editor (owner-only, optional)
+
+The editor uses the existing owner-authenticated, pinned SSH terminal profile
+with host access enabled. The broker's new `POST /terminal-api/docker-template`
+route accepts only the full selected container ID, typed load/directory/save
+operations, and source revisions. No raw Docker socket, file access API,
+arbitrary SSH command or second credential is exposed. The reverse proxy must
+route this exact path to the terminal broker using the existing Authelia/proxy
+assertion headers, not a public unauthenticated location.
+
+Build the terminal broker from repository root:
+`docker build -f terminal/Dockerfile -t unraid-pwa-terminal .`
+This compiles the canonical backend XML patch parser into the terminal image;
+no backend storage is mounted. The fixed host helper runs through the existing
+SSH connection and requires Python 3 on the Unraid host.
+
+Edit reads the saved DockerMan XML; Adopt stages an inferred template from
+Docker inspect and does not write anything until Save. Compose and ambiguous,
+unrepresentable runtime configurations are not adopted. Existing hidden and
+unknown template fields, and untouched runtime settings, are retained. Env
+values are write-only, and extra parameters are preserved but not evaluated or
+edited as shell text. Mounted data and the prior running state are preserved;
+Save recreates the selected container. The current editor infrastructure,
+static-IP/shared-network paths and unsupported inherited volumes require native
+tools because a safe same-container-name rollback cannot be guaranteed.
+
+Directory suggestions return only immediate directory names within real Unraid
+storage locations or existing bind roots, never files or their contents.
+Save revalidates the live container/template revision and checks running
+containers' port bindings immediately before changing the target. The Docker
+daemon remains the final authority for external races and host-process ports.
+The old container exists only until replacement verification and atomic XML
+commit succeed; failed replacements restore the original when possible.

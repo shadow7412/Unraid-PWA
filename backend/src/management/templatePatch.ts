@@ -4,7 +4,7 @@ import { SaxesParser } from "saxes";
 export type ConfigType = "Label" | "Variable" | "Path" | "Port" | "Device";
 export type TemplateChange =
   | { kind: "repository"; value: string }
-  | { kind: "set"; type: ConfigType; target: string; value: string }
+  | { kind: "set"; type: ConfigType; target: string; value: string; mode?: string }
   | {
       kind: "add";
       type: ConfigType;
@@ -14,7 +14,7 @@ export type TemplateChange =
       mode?: string;
       masked?: boolean;
     }
-  | { kind: "remove"; type: ConfigType; target: string };
+  | { kind: "remove"; type: ConfigType; target: string; mode?: string };
 
 type Entry = {
   name: string;
@@ -176,7 +176,8 @@ export function planTemplatePatch(
     const isRepo = change.kind === "repository";
     if (!isRepo && (!configTypes.has(change.type) || !change.target.trim()))
       throw new Error("Invalid configuration target");
-    const key = isRepo ? "Repository" : change.type + ":" + change.target;
+    const qualifier = !isRepo&&change.type==="Port"&&change.mode ? "/"+change.mode : "";
+    const key = isRepo ? "Repository" : change.type + ":" + change.target + qualifier;
     if (seen.has(key)) throw new Error("Duplicate patch target: " + key);
     seen.add(key);
     const matches = entries.filter((entry) =>
@@ -184,7 +185,7 @@ export function planTemplatePatch(
         ? entry.name === "Repository"
         : entry.name === "Config" &&
           entry.attrs.Type === change.type &&
-          entry.attrs.Target === change.target,
+          entry.attrs.Target === change.target && (!qualifier || (entry.attrs.Mode || "tcp") === change.mode),
     );
     if (matches.length > 1) throw new Error("Ambiguous template field: " + key);
     const entry = matches[0];
@@ -274,4 +275,148 @@ export function planTemplatePatch(
   }
   parseTemplate(staged);
   return { originalRevision, stagedRevision: templateRevision(staged), diff, xml: staged };
+}
+
+/** Redacted editor projection. Keep raw XML and all masked values server-side.
+ * An opaque revision binds any subsequent patch to the exact source bytes. */
+export function readTemplateView(xml: string) {
+  const { entries } = parseTemplate(xml);
+  const text = (name: string) => {
+    const matches = entries.filter(e => e.name === name && !e.complex);
+    return matches.length === 1 ? matches[0].text : null;
+  };
+  const rows = entries.filter(e => e.name === "Config").flatMap(entry => {
+    const type = entry.attrs.Type as ConfigType;
+    const target = entry.attrs.Target;
+    if (!configTypes.has(type) || !target) return [];
+    const masked = redact(type, target, entry);
+    const unique = entries.filter(e => e.name === "Config" && e.attrs.Type === type && e.attrs.Target === target && (type!=="Port"||(e.attrs.Mode||"tcp")===(entry.attrs.Mode||"tcp"))).length === 1;
+    return [{
+      type, target, name: entry.attrs.Name || target,
+      mode: entry.attrs.Mode || "",
+      value: masked ? null : entry.text,
+      masked,
+      advanced: /^(advanced|hidden)/.test(entry.attrs.Display ?? ""),
+      required: entry.attrs.Required?.toLowerCase() === "true",
+      editable: unique && !entry.complex && !["Device"].includes(type) && entry.attrs.Display!=="hidden" && !target.startsWith("net.unraid.docker."),
+    }];
+  });
+  return {
+    revision: templateRevision(xml),
+    name: text("Name"),
+    repository: text("Repository"),
+    network: text("Network"),
+    preservedExtraParameters: entries.some(e => e.name === "ExtraParams" && !!e.text),
+    rows,
+  };
+}
+
+
+export type AdoptionRuntime = {
+  name: string;
+  repository: string;
+  network: string;
+  labels: Record<string,string>;
+  environment: Record<string,string>;
+  ports: { container: string; host: string; protocol: "tcp" | "udp"; hostIp?: string }[];
+  mounts: { source: string; destination: string; readOnly: boolean; kind: "bind" | "volume" | "tmpfs" }[];
+  devices: { source: string; destination: string; permissions: string }[];
+  /** Description of actual runtime configuration not expressible by this
+   * generator. The live inspect adapter must exhaustively account for fields,
+   * including Config/HostConfig/networks, before claiming equivalence. */
+  unrepresented: string[];
+  extraParameters?: string;
+  privileged?: boolean;
+};
+
+export function templateEditorEligibility(input: {
+  name: string; repository: string; labels: Record<string,string>;
+  template: ReturnType<typeof readTemplateView> | null; verifiedRuntimeMatch: boolean;
+}) {
+  if ("com.docker.compose.project" in input.labels || "com.docker.compose.service" in input.labels)
+    return { action: "none" as const, reason: "Managed by Docker Compose" };
+  const manager = input.labels["net.unraid.docker.managed"];
+  if (manager && manager !== "dockerman")
+    return { action: "none" as const, reason: "Managed by another container tool" };
+  if (input.template && (input.template.name !== input.name || input.template.repository !== input.repository))
+    return { action: "none" as const, reason: "Existing saved template does not match this container" };
+  if (manager === "dockerman") {
+    if (!input.template || !input.verifiedRuntimeMatch)
+      return { action: "none" as const, reason: "Matching saved template needs review" };
+    return { action: "edit" as const, reason: null };
+  }
+  if (input.template && !input.verifiedRuntimeMatch)
+    return { action: "none" as const, reason: "Existing saved template needs review; will not overwrite it" };
+  return { action: "adopt" as const, reason: null };
+}
+
+/** Generate a draft only. This never writes files or invokes Docker. The
+ * opaque private XML stays on the server; the view is safe for the editor.
+ * A live adapter must independently prove native XML-to-runtime equivalence,
+ * not trust this projection or a client-provided 'verified' flag. */
+export function makeAdoptionDraft(runtime: AdoptionRuntime) {
+  const eligibility=templateEditorEligibility({
+    name:runtime.name,repository:runtime.repository,labels:runtime.labels,
+    template:null,verifiedRuntimeMatch:false,
+  });
+  if(eligibility.action!=="adopt") throw new Error(eligibility.reason ?? "Container cannot be adopted");
+  const warnings=[...runtime.unrepresented];
+  const configs: {type:ConfigType;name:string;target:string;value:string;mode?:string}[]=[];
+  for(const p of runtime.ports) {
+    if (p.hostIp && !["0.0.0.0","::"].includes(p.hostIp)) warnings.push("Port "+p.container+" has a host-address-specific binding; review native representation.");
+    configs.push({type:"Port",name:"Port "+p.container,target:p.container,value:p.host,mode:p.protocol});
+  }
+  for(const m of runtime.mounts) {
+    if(m.kind!=="bind" || !m.source.startsWith("/")) {
+      warnings.push("Mount "+m.destination+" uses "+m.kind+"; review native representation.");
+      continue;
+    }
+    configs.push({type:"Path",name:m.destination,target:m.destination,value:m.source,mode:m.readOnly?"ro":"rw"});
+  }
+  for(const [target,value] of Object.entries(runtime.environment))
+    configs.push({type:"Variable",name:target,target,value});
+  for(const [target,value] of Object.entries(runtime.labels))
+    configs.push({type:"Label",name:target,target,value});
+  for(const d of runtime.devices) {
+    if(d.source!==d.destination || d.permissions!=="rwm") warnings.push("Device "+d.destination+" has a custom mapping or permissions; review native representation.");
+    configs.push({type:"Device",name:d.destination,target:d.destination,value:d.source});
+  }
+  const keys=new Set<string>();
+  for(const c of configs) {
+    const key=c.type+":"+c.target+(c.type==="Port"?"/"+(c.mode||"tcp"):"");
+    if(keys.has(key))warnings.push("Repeated configuration target "+key+" requires review.");
+    keys.add(key);
+  }
+  const tag=(name:string,value:string)=>"  <"+name+">"+escapeXml(value)+"</"+name+">";
+  const lines=[
+    '<?xml version="1.0"?>',
+    '<Container version="2">',
+    tag("Name",runtime.name),tag("Repository",runtime.repository),tag("Network",runtime.network),tag("Privileged",runtime.privileged?"true":"false"),tag("ExtraParams",runtime.extraParameters??""),
+    ...configs.map(c=>'  <Config Name="'+escapeXml(c.name)+'" Target="'+escapeXml(c.target)+'" Default="" Mode="'+escapeXml(c.mode??"")+'" Description="" Type="'+c.type+'" Display="'+(c.type==="Label"||c.type==="Device"||secretName.test(c.target)?"advanced":"always")+'" Required="false" Mask="'+(c.type==="Variable"||secretName.test(c.target)?"true":"false")+'">'+escapeXml(c.value)+'</Config>'),
+    '</Container>',
+  ];
+  const xml=lines.join("\n")+"\n";
+  return { xml, view:readTemplateView(xml), warnings:[...new Set(warnings)], requiresEquivalenceCheck:true as const };
+}
+
+/** A change to an existing typed field must refer to the current runtime value.
+ * Check privately: never return old environment values to the browser. */
+export function validateTemplateRuntimeChanges(xml:string,runtime:AdoptionRuntime,changes:TemplateChange[]){
+  const {entries}=parseTemplate(xml);
+  for(const c of changes){
+    if(c.kind==="repository"||c.kind==="add")continue;
+    const row=entries.filter(e=>e.name==="Config"&&e.attrs.Type===c.type&&e.attrs.Target===c.target&&(c.type!=="Port"||!c.mode||(e.attrs.Mode||"tcp")===c.mode));
+    if(row.length!==1)throw new Error("Template target is ambiguous");
+    const expected=row[0].text;
+    let matches=false;
+    if(c.type==="Port"){
+      const p=runtime.ports.filter(p=>p.container===c.target&&p.protocol===(row[0].attrs.Mode||"tcp"));
+      matches=p.length===1&&p[0].host===expected&&p[0].protocol===(row[0].attrs.Mode||"tcp");
+    }else if(c.type==="Path"){
+      const p=runtime.mounts.filter(m=>m.destination===c.target);
+      matches=p.length===1&&p[0].kind==="bind"&&p[0].source===expected&&p[0].readOnly===(row[0].attrs.Mode||"rw").startsWith("ro");
+    }else if(c.type==="Variable")matches=runtime.environment[c.target]===expected;
+    else if(c.type==="Label")matches=runtime.labels[c.target]===expected;
+    if(!matches)throw new Error("Template field differs from live container; reopen in native Unraid");
+  }
 }
