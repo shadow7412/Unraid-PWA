@@ -62,5 +62,8 @@ jobs:
       - name: Build PWA image
         run: docker build --build-arg BUILD_REVISION="${GITHUB_SHA}" --tag unraid-pwa-ci .
 
+      - name: Disposable Docker editor transaction
+        run: UNRAID_EDITOR_DISPOSABLE_CI=1 python3 -m unittest discover -s terminal -p test_template_docker_integration.py
+
       - name: Build terminal image
-        run: docker build --tag unraid-pwa-terminal-ci terminal
+        run: docker build -f terminal/Dockerfile --tag unraid-pwa-terminal-ci .

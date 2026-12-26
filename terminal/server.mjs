@@ -7,6 +7,7 @@ import ssh2 from "ssh2";
 const { Client } = ssh2;
 import { WebSocket, WebSocketServer } from "ws";
 import { SshSettingsStore, validServerId } from "./ssh-settings.mjs";
+import { handleTemplateEditor } from "./template-editor.mjs";
 
 const PREFIX = "/terminal-api";
 const AUTH_RECHECK_MS = 30_000; // Bound the lifetime of a revoked Authelia session.
@@ -169,12 +170,32 @@ export function createTerminalServer(cfg, deps = {}) {
     const status = url.pathname === PREFIX + "/status";
     const settings = url.pathname === PREFIX + "/settings";
     const folders=url.pathname===PREFIX+"/folder-view";
+    const template=url.pathname===PREFIX+"/docker-template";
     const write = settings && ["PUT","DELETE"].includes(req.method);
-    if (!(status || settings || folders) || !(req.method==="GET"||write)) {res.writeHead(404).end();return;}
-    const who = identity(req,cfg,write);
+    if (!(status || settings || folders || template) || !(req.method==="GET"&&!template||write||template&&req.method==="POST")) {res.writeHead(404).end();return;}
+    const who = identity(req,cfg,write||template);
     if (!who || !(await auth(who,url.pathname,req.method))) {res.writeHead(403).end();return;}
     const id=url.searchParams.get("server");
     if (!validServerId(id) || [...url.searchParams.keys()].length!==1) {json(400, {error:"Invalid server identity"});return;}
+    if(template){
+      // Same owner/proxy/auth boundary as the host terminal. Read and Save use
+      // non-simple same-origin requests; no private raw XML route exists.
+      const profile=store.profile(id);
+      if(!profile?.allowHost||req.headers["x-terminal-template"]!=="1"||req.headers["content-type"]!=="application/json"){json(403,{error:"Editor unavailable"});return;}
+      let size=0;const chunks=[];
+      try{
+        for await(const chunk of req){size+=chunk.length;if(size>MAX_PENDING){json(413,{error:"Editor request too large"});return;}chunks.push(chunk);}
+        let input;try{input=JSON.parse(Buffer.concat(chunks).toString())}catch{json(400,{error:"Invalid editor request"});return;}
+        const sameProfile=()=>{const current=store.profile(id);return current?.allowHost&&current.revision===profile.revision;};
+        const stillAuthorized=async()=>sameProfile()&&await auth(who,url.pathname,req.method)&&sameProfile();
+        if(!await stillAuthorized()){json(403,{error:"Editor authorization changed"});return;}
+        const handler=deps.templateEditor||handleTemplateEditor;
+        const value=await handler(input,profile,newClient,deps.invokeTemplateHost,stillAuthorized);
+        if(!sameProfile()){json(403,{error:"Editor profile changed; reload"});return;}
+        json(value?.ok?200:409,value?.ok?value:{ok:false,error:value?.error??"Editor unavailable",...(value?.conflicts?{conflicts:value.conflicts}:{})});
+      }catch{json(409,{ok:false,error:"Editor request rejected; check configuration or reopen editor"});}
+      return;
+    }
     if(folders){
       const profile=store.profile(id);
       // Host access must already be explicitly enabled for this exact profile.

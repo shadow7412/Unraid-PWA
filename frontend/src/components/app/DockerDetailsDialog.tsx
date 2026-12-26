@@ -1,4 +1,5 @@
-import { LayoutGrid, LoaderCircle, Network, X } from "lucide-react";
+import {useEffect,useState} from "react";
+import { LayoutGrid, LoaderCircle, Network, Pencil, X } from "lucide-react";
 import { dockerIconProxyUrl, resolveDockerWebUiUrl } from "../../lib/ui";
 import type { DockerAction, DockerData, ServerRecord } from "../../types";
 import { DockerLogo } from "../DockerLogo";
@@ -8,6 +9,9 @@ import { dockerUpdateLabel } from "./DockerUpdateStatus";
 import { ContainerLogs } from "./ContainerLogs";
 import { DirectTerminal } from "./DirectTerminal";
 import { UrlValue } from "./UrlValue";
+import {DockerTemplateEditor} from "./DockerTemplateEditor";
+import {containerDigest} from "../../lib/directTerminal";
+import {templateRequest,type TemplateData} from "../../lib/dockerTemplate";
 
 type DockerContainer = DockerData["containers"][number];
 
@@ -21,10 +25,12 @@ type DockerDetailsDialogProps = {
   onRequestDelete:()=>void;
   nativeServer: ServerRecord | null;
   nativeConsoleEnabled: boolean;
+  nativeEditorEnabled:boolean;
   consoleVisible: boolean;
   logsEnabled:boolean;
   onClose: () => void;
   onRequestAction: (action: DockerAction) => void;
+  onTemplateSaved:()=>void;
 };
 
 export function DockerDetailsDialog({
@@ -32,12 +38,31 @@ export function DockerDetailsDialog({
   activeServerBaseUrl,
   canWriteControls,actionBusy,pendingAction,canDelete,onRequestDelete,
   nativeServer,
-  nativeConsoleEnabled,
+  nativeConsoleEnabled,nativeEditorEnabled,
   consoleVisible,
   logsEnabled,
   onClose,
-  onRequestAction,
+  onRequestAction,onTemplateSaved,
 }: DockerDetailsDialogProps) {
+  const [template,setTemplate]=useState<TemplateData|null>(null);
+  const [editorOpen,setEditorOpen]=useState(false);
+  const [templateReason,setTemplateReason]=useState<string|null>(null);
+  const id=containerDigest(container.id),server=nativeServer?.id;
+  const editorEnabled=!!id&&!!server&&nativeEditorEnabled&&canWriteControls;
+  const editorIdentity=server+":"+id;
+  useEffect(()=>{
+    setTemplate(null);setTemplateReason(null);setEditorOpen(false);
+  },[editorIdentity]);
+  useEffect(()=>{
+    if(!nativeEditorEnabled||!server||!id)return;
+    const abort=new AbortController();
+    void templateRequest<TemplateData>(server,id,{action:"load"},abort.signal).then(result=>{
+      if(abort.signal.aborted)return;
+      if(result.ok){setTemplate(result.result);setTemplateReason(null);}
+      else if(result.error!=="Editor unavailable")setTemplateReason(result.error);
+    });
+    return()=>abort.abort();
+  },[server,id,nativeEditorEnabled]);
   const resolvedWebUi = resolveDockerWebUiUrl(container.endpoint, activeServerBaseUrl);
   const state=(container.stateLabel??"").trim().toLowerCase();
   const running=container.status==="running"&&state==="running";
@@ -47,6 +72,7 @@ export function DockerDetailsDialog({
   const imageDisplay=container.image.replace(/sha256:([\da-f]{12})[\da-f]{52}/gi,"sha256:$1…");
   const updateLabel=dockerUpdateLabel(container.updateStatus);
 
+  if(editorOpen&&template&&server&&id)return <DockerTemplateEditor data={template} server={server} id={id} enabled={editorEnabled&&!actionBusy} onClose={()=>setEditorOpen(false)} onSaved={onTemplateSaved}/>;
   return (
     <div
       className="dialog-backdrop"
@@ -127,6 +153,8 @@ export function DockerDetailsDialog({
             {action[0].toUpperCase()+action.slice(1)}</button>)}
         </div>:<small>Container actions unavailable for this state.</small>}
         {actions.length>0&&!canWriteControls && <small>Container controls unavailable.</small>}
+        {editorEnabled&&template&&<div className="actions"><button type="button" disabled={actionBusy} onClick={()=>setEditorOpen(true)}><Pencil size={15}/>{template.action==="adopt"?"Adopt":"Edit"}</button></div>}
+        {editorEnabled&&templateReason&&<small>{templateReason}</small>}
         {(canDelete||pendingAction==="delete")&&<div className="docker-delete-action">
           <button className="danger-button" type="button" disabled={actionBusy||!canDelete} aria-busy={pendingAction==="delete"} onClick={onRequestDelete}>
             {pendingAction==="delete"&&<LoaderCircle size={16} className="docker-action-spinner" aria-hidden="true"/>}Delete

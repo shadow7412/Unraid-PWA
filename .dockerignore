@@ -32,3 +32,13 @@ docs
 
 # OS
 .DS_Store
+
+# Isolated editor preview and synthetic screenshots are not runtime assets.
+frontend/template-editor-preview.html
+frontend/preview-test.mjs
+frontend/src/*-fixture.json
+frontend/src/template-editor-preview.*
+frontend/src/HostPathAutocompletePreview.tsx
+frontend/src/portCollisionPreview.ts
+template-*.png
+terminal/__pycache__

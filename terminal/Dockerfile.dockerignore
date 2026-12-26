@@ -1,0 +1,18 @@
+# Broker root-context build: whitelist only the explicit build inputs.
+**
+!terminal/
+!terminal/Dockerfile
+!terminal/Dockerfile.dockerignore
+!terminal/package.json
+!terminal/package-lock.json
+!terminal/server.mjs
+!terminal/ssh-settings.mjs
+!terminal/template-editor.mjs
+!terminal/template-host.py
+!backend/
+!backend/package.json
+!backend/package-lock.json
+!backend/tsconfig.json
+!backend/src/
+!backend/src/management/
+!backend/src/management/templatePatch.ts
