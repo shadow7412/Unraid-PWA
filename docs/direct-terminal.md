@@ -138,3 +138,29 @@ a recent 500-line window (to bound transfers and memory for noisy containers)
 refreshed every two seconds only while the view is open. Logs are rendered as
 literal text and never written to the app's offline cache or browser storage.
 The UI reports errors without exposing upstream exception details.
+
+### Owner-authenticated read-only Docker FolderView layout
+
+When the native organizer has no actual folders and the legacy plugin file is
+not readable by the unprivileged PWA process, the optional broker can read
+**only** the fixed Docker FolderView JSON through its already-configured,
+host-enabled, fingerprint-pinned SSH profile. There is no browser-supplied
+path, command, SSH key, or endpoint, and no additional login or key.
+The route is GET `/terminal-api/folder-view?server=<configured-profile-id>`;
+route it with the identical owner-only Authelia authentication, proxy assertion
+headers, no-store, and private terminal upstream as `/terminal-api/status`.
+The broker rechecks owner authorization and profile host-shell permission
+before reading, returns only group names, icons, regexes and member names,
+coalesces concurrent reads, and never returns credentials or other files.
+
+Opt in by setting `UNRAID_BFF_TERMINAL_ORIGIN` to the **exact public HTTPS
+PWA origin**, never the host filesystem or a caller-supplied URL. The BFF
+forwards the existing authenticated browser session cookie only to that
+fixed same-origin broker route, follows no redirects, and uses normal TLS
+verification. The normal BFF never receives the SSH private key. Folder
+metadata is cached only for the exact authenticated browser cookie and profile
+and is never mixed into the shared Docker inventory cache. No readers means
+no SSH access or background timer. A complete folder action refresh always
+re-reads the authoritative owner-authorized layout before applying writes.
+If the broker/proxy/session is unavailable, the genuine native inventory
+still appears flat; no group is invented.

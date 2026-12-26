@@ -85,7 +85,9 @@ function fixtureSsh(t) {
       session.on("exec",(accept,_reject,info)=>{
         log.commands.push(info.command);
         const stream=accept();
-        if(info.command.startsWith("docker -H unix:///var/run/docker.sock inspect ")){
+        if(info.command==="cat -- /boot/config/plugins/folder.view/docker.json"){
+          stream.write(JSON.stringify({a:{name:"Fixture",icon:"https://example.test/icon.png",regex:"",containers:["alpha"],actions:{private:"never return"},settings:{private:"never return"}}}));stream.exit(0);stream.end();
+        }else if(info.command.startsWith("docker -H unix:///var/run/docker.sock inspect ")){
           stream.write(id+" "+running+"\n");stream.exit(0);stream.end();
         }else streamShell(stream);
       });
@@ -139,4 +141,29 @@ test("real SSH PTY: fixed container command, input, resize, session revocation, 
   const [revokedCode,revokedReason]=await closed;
   assert.equal(revokedCode,1008);assert.match(revokedReason.toString(),/settings changed/);
   await waitFor(()=>f.log.closed===2);
+});
+
+
+test("real SSH FolderView read is fixed, owner authenticated, exact profile bound and sanitizes output",async t=>{
+  const f=fixtureSsh(t),sshPort=await listen(f.ssh);
+  let authorized=true,hostEnabled=true,revision="revision-1";
+  const store={profile:id=>id==="server-1"?{...cfg,allowHost:hostEnabled,revision,ssh:f.sshConfig(sshPort)}:null,public:()=>({configured:true})};
+  const server=createTerminalServer(cfg,{store,authorize:async()=>authorized});
+  const port=await listen(server);t.after(()=>{server.stopSessions();server.close();});
+  const route="http://127.0.0.1:"+port+"/terminal-api/folder-view?server=server-1";
+  const get=(target=route,h=headers)=>fetch(target,{headers:h});
+  for(const h of [{...headers,"x-terminal-user":"guest"},{...headers,"x-terminal-proxy-key":"guess"},{...headers,origin:"https://attacker.example.test"},{}])assert.equal((await get(route,h)).status,403);
+  assert.equal((await get(route+"&path=/etc/passwd")).status,400);
+  assert.equal((await get(route+"&command=ls")).status,400);
+  assert.equal((await get(route.replace("server-1","server-2"))).status,403);
+  hostEnabled=false;assert.equal((await get()).status,403);
+  hostEnabled=true;authorized=false;assert.equal((await get()).status,403);
+  assert.equal(f.log.commands.length,0);
+  authorized=true;
+  const replies=await Promise.all([get(),get()]);
+  for(const r of replies){assert.equal(r.status,200);assert.deepEqual(await r.json(),{serverId:"server-1",folders:{a:{name:"Fixture",icon:"https://example.test/icon.png",regex:"",containers:["alpha"]}}});}
+  assert.deepEqual(f.log.commands,["cat -- /boot/config/plugins/folder.view/docker.json"]);
+  assert.equal(f.log.host,0);assert.equal(f.log.inputs.length,0);
+  revision="revision-2";assert.equal((await get()).status,200);
+  assert.deepEqual(f.log.commands,["cat -- /boot/config/plugins/folder.view/docker.json","cat -- /boot/config/plugins/folder.view/docker.json"]);
 });

@@ -1,0 +1,68 @@
+import {createHash} from "node:crypto";
+import type {Request} from "express";
+import type {StoredServer} from "./secretStore.js";
+
+const REFRESH=30_000; // folder metadata changes much less often than container status
+const AUTH_CACHE_LIFETIME=2*REFRESH; // expire inactive auth-bound cache on next demand
+type Entry={value:unknown;pending:Promise<unknown>|null;attempted:number|null;used:number};
+const entries=new Map<string,Entry>();
+
+function origin(env:NodeJS.ProcessEnv){
+  try{
+    const url=new URL(env.UNRAID_BFF_TERMINAL_ORIGIN??"");
+    return url.protocol==="https:"&&url.href===url.origin+"/"?url.origin:null;
+  }catch{return null;}
+}
+// Forward a session only when the incoming request really addressed the
+// configured PWA host. A mistyped/foreign operator origin cannot receive it.
+export function ownerFolderCookie(req:Request,env:NodeJS.ProcessEnv=process.env):string|undefined{
+  const configured=origin(env);if(!configured)return undefined;
+  const trusted=["true","loopback","linklocal","uniquelocal"].includes((env.UNRAID_BFF_TRUST_PROXY??"false").toLowerCase());
+  const host=(trusted?req.get("x-forwarded-host")??req.get("host"):req.get("host"))?.split(",")[0]?.trim().toLowerCase();
+  // The public HTTPS hostname is preserved by the private reverse proxy; the
+  // upstream connection itself may be ordinary HTTP.
+  if(host!==new URL(configured).host.toLowerCase())return undefined;
+  return req.get("cookie");
+}
+function cacheKey(server:StoredServer,cookie:string,base:string){
+  // Never retain the original session cookie or API key in cache keys.
+  return createHash("sha256").update(JSON.stringify([server.id,server.baseUrl,server.apiKey,server.trustSelfSigned,server.scopes,base,cookie])).digest("hex");
+}
+
+/** The already authenticated browser's cookie is sent only to the operator-
+ * configured exact same public PWA origin, never to a client-supplied host or
+ * redirected location. Authelia and the existing owner-only broker independently
+ * authorize the fixed profile/file read. No BFF SSH key or second credential. */
+export async function fetchOwnerFolderView(server:StoredServer,cookie:string|undefined,
+  env:NodeJS.ProcessEnv=process.env,fetcher:typeof fetch=fetch):Promise<unknown>{
+  const base=origin(env);if(!base||!cookie)return null;
+  const url=new URL("/terminal-api/folder-view",base);url.searchParams.set("server",server.id);
+  try{
+    // Existing SSH ready timeout (15s) + existing Authelia check (5s).
+    const response=await fetcher(url,{method:"GET",redirect:"manual",signal:AbortSignal.timeout(20_000),
+      headers:{cookie,origin:base,"cache-control":"no-store"}});
+    if(response.status!==200){await response.body?.cancel();return null;}
+    const raw=await response.json() as {serverId?:unknown;folders?:unknown};
+    if(raw.serverId!==server.id||!raw.folders||typeof raw.folders!=="object"||Array.isArray(raw.folders))return null;
+    return raw.folders;
+  }catch{return null;}
+}
+
+/** Demand-only, auth/profile-scoped cache; no idle timer. No owner's grouping
+ * can flow into another browser session or a changed server. */
+export function readOwnerFolderView(server:StoredServer,cookie:string|undefined,
+  env:NodeJS.ProcessEnv=process.env,fetcher:typeof fetch=fetch){
+  const base=origin(env);
+  if(!base||!cookie)return {value:null,refreshing:false};
+  const now=Date.now(),key=cacheKey(server,cookie,base);
+  for(const [id,entry] of entries)if(!entry.pending&&now-entry.used>AUTH_CACHE_LIFETIME)entries.delete(id);
+  const entry=entries.get(key)??{value:null,pending:null,attempted:null,used:now};
+  entries.set(key,entry);entry.used=now;
+  if(!entry.pending&&(entry.attempted===null||now-entry.attempted>=REFRESH)){
+    entry.attempted=now;
+    const pending=fetchOwnerFolderView(server,cookie,env,fetcher);
+    entry.pending=pending;
+    void pending.then(value=>{entry.value=value;}).finally(()=>{if(entry.pending===pending)entry.pending=null;});
+  }
+  return {value:entry.value,refreshing:entry.pending!==null};
+}
