@@ -7,17 +7,18 @@ type Props = {
   confirmLabel?:string;
   confirmDisabled?:boolean;
   cancelDefault?:boolean;
+  destructive?:boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-export function ConfirmDialog({ open, title, message, confirmLabel="Confirm",confirmDisabled=false,cancelDefault=false,onConfirm, onCancel }: Props) {
+export function ConfirmDialog({ open, title, message, confirmLabel="Confirm",confirmDisabled=false,cancelDefault=false,destructive=false,onConfirm, onCancel }: Props) {
   if (!open) {
     return null;
   }
   return (
-    <div className="dialog-backdrop" role="dialog" aria-modal="true">
-      <div className="dialog dialog--closable">
+    <div className="dialog-backdrop" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`dialog dialog--closable${destructive?" confirm-dialog--destructive":""}`}>
         <button
           className="dialog-close-icon"
           type="button"
@@ -33,7 +34,7 @@ export function ConfirmDialog({ open, title, message, confirmLabel="Confirm",con
           <button className="secondary" autoFocus={cancelDefault} onClick={onCancel}>
             Cancel
           </button>
-          <button disabled={confirmDisabled} onClick={onConfirm}>{confirmLabel}</button>
+          <button className={destructive?"danger-button":undefined} disabled={confirmDisabled} onClick={onConfirm}>{confirmLabel}</button>
         </div>
       </div>
     </div>

@@ -235,7 +235,9 @@ export type DockerAction = "start" | "stop" | "restart";
 export type VmAction = "start" | "stop" | "pause" | "resume" | "forceStop" | "reboot" | "reset";
 export type ArrayAction = "start" | "stop";
 
+export type DockerDeleteTarget = { target:"docker-delete"; id:string; name:string; state:"RUNNING"|"EXITED"|"PAUSED"; serverId:string; profileKey:string };
 export type PendingAction =
+  | DockerDeleteTarget
   | { target: "docker"; id: string; action: DockerAction }
   | { target: "vm"; id: string; action: VmAction }
   | { target: "array"; action: ArrayAction; serverId:string; profileKey:string };
