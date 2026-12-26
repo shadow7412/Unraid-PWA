@@ -163,6 +163,7 @@ export default function App() {
           <ArrayTab
             arrayData={app.arrayData}
             activeServerId={app.activeServerId}
+            serverBaseUrl={app.activeServer?.baseUrl??""}
             canWriteControls={dataWrite}
             onRequestArrayAction={(action) => app.setPendingAction({ target: "array", action })}
           />

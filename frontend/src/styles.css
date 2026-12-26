@@ -1546,3 +1546,52 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .pwa-update-settings { margin-bottom: .85rem; }
 .pwa-installed-build { display: grid; gap: .3rem; width: 100%; }
 .pwa-installed-build code { overflow-wrap: anywhere; user-select: text; }
+
+/* Storage: compact logical inventory, separately configured physical bay map.
+ * No vertically spanning column, so parity cannot leave a tall empty gutter. */
+.compact-storage .storage-overview-line {display:flex;align-items:center;gap:1rem;margin:.7rem 0;flex-wrap:wrap}
+.storage-overview-capacity {flex:1 1 18rem;min-width:0}
+.storage-overview-capacity .row {flex-wrap:wrap;gap:.4rem}
+.storage-overview-line .actions {flex:0 0 auto;margin:0;flex-wrap:wrap}
+.storage-parity-status {display:flex;align-items:center;gap:1rem;flex-wrap:wrap;margin:.35rem 0 .6rem}
+.storage-parity-status strong {white-space:normal;overflow-wrap:anywhere}
+.storage-parity-status .progress-with-value {flex:1 1 12rem}
+.storage-device-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr));gap:.4rem}
+.storage-device {border:1px solid #8883;border-radius:5px;min-width:0;padding:.3rem .45rem}
+.storage-device > summary {display:grid;grid-template-columns:1.5rem minmax(0,1fr) auto minmax(4rem,5.5rem);gap:.45rem;align-items:center;cursor:pointer;list-style:none;min-height:3.25rem}
+.storage-device > summary::-webkit-details-marker {display:none}
+.storage-device-main,.storage-device-usage,.storage-device-meta {min-width:0;display:flex;flex-direction:column;gap:.16rem}
+.storage-device-main strong,.storage-device-main small {overflow-wrap:anywhere}
+.storage-device-meta span {display:flex;align-items:center;gap:.2rem;font-size:.8rem;white-space:nowrap}
+.storage-device-icon {color:var(--muted)}
+.storage-device-usage {text-align:right;font-size:.8rem}
+.storage-device-usage .bar {min-width:0}
+.storage-errors {color:#ef7777;font-weight:600}
+.storage-device-details {display:grid;grid-template-columns:auto minmax(0,1fr);gap:.2rem .6rem;margin:.35rem 0 0;padding:.4rem .15rem;border-top:1px solid #8883;font-size:.85rem}
+.storage-device-details dd {margin:0;overflow-wrap:anywhere}
+.storage-device-details dt {opacity:.75}
+.bay-actions {display:flex;gap:.4rem}
+.bay-empty {flex-wrap:wrap;gap:.5rem}
+.bay-caption {display:block;margin:.3rem 0 .55rem}
+.bay-map-scroll {overflow-x:auto}
+.bay-grid {display:grid;gap:.4rem}
+.bay-grid.unmapped {grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+.physical-bay {border:1px solid #8885;border-radius:5px;padding:.5rem;display:flex;flex-direction:column;gap:.18rem;min-width:0;overflow-wrap:anywhere}
+.physical-bay header {display:flex;align-items:center;gap:.35rem;margin-bottom:.15rem}
+.bay-serial {opacity:.65;font-family:monospace}
+.bay-unmapped {margin-top:.65rem}
+.bay-unmapped > summary {cursor:pointer;font-weight:600;margin-bottom:.35rem}
+.bay-editor {border-top:1px solid #8885;margin-top:.65rem;padding-top:.65rem;display:flex;flex-direction:column;gap:.65rem}
+.bay-editor h3 {margin:0}
+.bay-editor > label {display:flex;align-items:center;gap:.5rem}
+.bay-editor > label input {width:6rem}
+.bay-editor-list {display:grid;gap:.4rem}
+.bay-editor-row {display:grid;grid-template-columns:minmax(5rem,1fr) minmax(6rem,2fr) auto auto auto;gap:.35rem;align-items:center}
+.bay-editor-row input,.bay-editor-row select {min-width:0;width:100%}
+@media(max-width:620px){
+ .storage-device > summary {grid-template-columns:1.25rem minmax(0,1fr) auto minmax(3rem,4.5rem);gap:.3rem}
+ .storage-device-meta span {font-size:.72rem}
+ .storage-device-usage {font-size:.72rem}
+ .bay-editor-row {grid-template-columns:repeat(3,minmax(0,1fr))}
+ .bay-editor-row input,.bay-editor-row select {grid-column:1/-1}
+}

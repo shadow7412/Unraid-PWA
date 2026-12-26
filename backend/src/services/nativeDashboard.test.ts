@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mapNativeDashboard,mapDiskLocations,parseUnassignedIni,mapUnassigned,readDiskLocation,readUnassignedDevices } from "./nativeDashboard.js";
+import { mapNativeDashboard,mapDiskLocations,parseUnassignedIni,mapUnassigned,readDiskLocation,readUnassignedDevices,mapPhysicalInventory } from "./nativeDashboard.js";
 test("native telemetry preserves absent versus zero and filters interfaces",()=>{
  const d=mapNativeDashboard({metrics:{cpu:{cpus:[{percentTotal:0},{percentTotal:113},{percentTotal:null}]}}},{info:{system:{manufacturer:"Demo"},cpu:{packages:{totalPower:56,temp:[39,45,null]}},primaryNetwork:{name:"eth0"},networkInterfaces:[{name:"lo",internal:true},{name:"br0",virtual:true},{name:"eth0",speed:1000}],devices:{gpu:[]},display:{case:{base64:"PHN2Zz48L3N2Zz4="}}},me:{name:"demo"}},null);
  assert.deepEqual(d.cpu.logicalLoads,[0,100,null]);assert.equal(d.cpu.packageTempC,45);assert.equal(d.cpu.packagePowerW,56);
@@ -23,4 +23,17 @@ test("unassigned plugin whole disks only, unmatched native telemetry stays unkno
 test("plugin file reads only configured server",async()=>{
  const env={UNRAID_BFF_NATIVE_METADATA_SERVER_ID:"other",UNRAID_BFF_DISK_LOCATION_DIR:"/not-real",UNRAID_BFF_UNASSIGNED_DEVICES_FILE:"/not-real"};
  assert.equal(await readDiskLocation("s",env),null);assert.equal(await readUnassignedDevices("s",env),null);
+});
+
+
+test("physical inventory preserves only unique explicit serial and path identities",()=>{
+ const result=mapPhysicalInventory("fixture",{disks:[
+  {serialNum:"SERIAL-A",device:"/dev/sda",name:"Fixture",size:1024,temperature:34,smartStatus:"PASSED"},
+  {serialNum:"SERIAL-B",device:"/dev/sdb",name:"Other",temperature:null},
+  {serialNum:"DUP",device:"/dev/sdc"},{serialNum:"DUP",device:"/dev/sdd"},
+  {serialNum:"OTHER",device:"/dev/sdb"},{device:"/dev/sde"},
+ ]});
+ assert.equal(result.serverId,"fixture");
+ assert.deepEqual(result.devices.map(d=>[d.serial,d.path,d.temperature]),[["SERIAL-A","/dev/sda",34]]);
+ assert.throws(()=>mapPhysicalInventory("fixture",{}));
 });

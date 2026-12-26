@@ -248,3 +248,18 @@ native read and one ordinary native read can be in flight per profile; an
 optional timeout cannot hold the ordinary native lane or back off otherwise
 healthy data. Failed optional fields retry less often and unavailable fields
 remain explicitly unavailable.
+
+### Physical drive bays (prototype)
+
+Storage can show an optional device-local chassis map. Start with **Configure bays**,
+choose the actual number of displayed columns, add only bays that physically
+exist, and assign each bay a serial from the native disk inventory. This does not
+change Unraid array assignments. Logical disk numbers and Linux device paths are
+not physical locations; a changed path never changes a saved serial assignment.
+
+This prototype stores the layout in the current browser for the saved server
+endpoint. Other browsers do not yet share it. Inventory is read on opening a
+configured map, opening the editor, or explicitly refreshing; the displayed
+timestamp is the observation time. Unavailable and unmapped disks remain visible.
+The native disk inventory uses the existing server API read scope, not SSH, a new
+credential or the Disk Location plugin.

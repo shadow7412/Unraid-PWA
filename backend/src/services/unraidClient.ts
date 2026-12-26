@@ -8,12 +8,13 @@ import type {
   SharesResponse,
   VmsResponse,
   UnassignedDevices,
+  PhysicalDiskInventory,
 } from "../types/api.js";
 import { mapArray, mapDocker, mapVms } from "./mappers.js";
 import { fetchOwnerFolderView,readOwnerFolderView,cachedOwnerFolderView } from "./ownerFolderView.js";
 import { applyLegacyFolders,withLegacyFolderView } from "./legacyFolderView.js";
 import { notifyTelemetryChange } from "./telemetryEvents.js";
-import { readUnassignedDevices,mapUnassigned } from "./nativeDashboard.js";
+import { readUnassignedDevices,mapUnassigned,mapPhysicalInventory } from "./nativeDashboard.js";
 
 type GqlPayload<T> = { data?: T; errors?: Array<{ message: string }> };
 type RawResponse = { statusCode: number; headers: IncomingHttpHeaders; body: Buffer };
@@ -337,19 +338,27 @@ export function isSchemaCompatibilityError(error: unknown): boolean {
   return error instanceof Error && /Cannot query field|Unknown argument|Unknown type|Unknown field|must have a selection of subfields|must not have a selection|is not defined by type/i.test(error.message);
 }
 
-export async function fetchArray(server?:StoredServer): Promise<ArrayResponse> {
-  let data: unknown;
-  try {
-    data = await gqlRequest<unknown>(
-      "query Array { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } parities { id name device type fsType temp size fsUsed fsFree numErrors } disks { id name device type fsType temp size fsUsed fsFree numErrors } caches { id name device type fsType temp size fsUsed fsFree numErrors } } }",{},server
-    );
-  } catch (error) {
-    if(!isSchemaCompatibilityError(error))throw error;
-    data = await gqlRequest<unknown>(
-      "query ArrayFallback { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } disks { id name fsType temp size fsUsed fsFree numErrors } caches { id name fsType temp size fsUsed fsFree numErrors } } }",{},server
-    );
+const arrayQueryVariants=[
+  "query Array { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } parities { id name device type status isSpinning fsType temp size fsUsed fsFree numErrors } disks { id name device type status isSpinning fsType temp size fsUsed fsFree numErrors } caches { id name device type status isSpinning fsType temp size fsUsed fsFree numErrors } } }",
+  "query ArrayLegacy { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } parities { id name device type fsType temp size fsUsed fsFree numErrors } disks { id name device type fsType temp size fsUsed fsFree numErrors } caches { id name device type fsType temp size fsUsed fsFree numErrors } } }",
+  "query ArrayFallback { array { state capacity { kilobytes { used free total } } parityCheckStatus { status progress errors running } disks { id name fsType temp size fsUsed fsFree numErrors } caches { id name fsType temp size fsUsed fsFree numErrors } } }",
+];
+const arrayCompatibility=new Map<string,{fingerprint:string;variant:number}>();
+export async function fetchArray(selected?:StoredServer): Promise<ArrayResponse> {
+  const server=selected??await loadServer();
+  if(!server)throw Error("Server not configured yet.");
+  const fingerprint=nativeProfileFingerprint(server),known=arrayCompatibility.get(server.id);
+  const initial=known?.fingerprint===fingerprint?known.variant:0;
+  for(let index=initial;index<arrayQueryVariants.length;index++){
+    try{
+      const data=await gqlRequest<unknown>(arrayQueryVariants[index],{},server);
+      arrayCompatibility.set(server.id,{fingerprint,variant:index});
+      return mapArray(data);
+    }catch(error){
+      if(!isSchemaCompatibilityError(error)||index===arrayQueryVariants.length-1)throw error;
+    }
   }
-  return mapArray(data);
+  throw Error("Array schema unavailable.");
 }
 
 export async function fetchUnassigned(expectedServerId: string): Promise<UnassignedDevices> {
@@ -359,8 +368,19 @@ export async function fetchUnassigned(expectedServerId: string): Promise<Unassig
   const query=plugin!==null
     ? "query UnassignedDeviceInventory { disks { device name vendor size interfaceType smartStatus } }"
     : "query UnassignedAssignableDisks { assignableDisks { device name vendor size interfaceType smartStatus } }";
-  const data=await gqlRequest<unknown>(query,{},server).catch(()=>null);
+  const data=await gqlRequest<unknown>(query,{},server,true).catch(()=>null);
   return mapUnassigned(server.id,data,plugin);
+}
+
+// Explicit physical-map opt-in only. Shared native optional lane ensures this
+// resolver cannot delay normal Array telemetry, and simultaneous reads coalesce.
+export async function fetchPhysicalDiskInventory(expectedServerId: string): Promise<PhysicalDiskInventory> {
+  const server=await loadServer();
+  if (!server || server.id !== expectedServerId) throw new Error("Active server changed.");
+  const raw=await gqlRequest<unknown>("query PhysicalDiskInventory { disks { serialNum device name smartStatus temperature size } }",{},server,true);
+  const current=await loadServer();
+  if(!current||nativeProfileFingerprint(current)!==nativeProfileFingerprint(server))throw Error("Active server changed.");
+  return mapPhysicalInventory(server.id,raw);
 }
 
 // Scope every read to the selected profile and exact native container ID.
