@@ -16,7 +16,9 @@ type DockerDetailsDialogProps = {
   activeServerBaseUrl: string | undefined;
   canWriteControls: boolean;
   actionBusy:boolean;
-  pendingAction:DockerAction|null;
+  pendingAction:DockerAction|"delete"|null;
+  canDelete:boolean;
+  onRequestDelete:()=>void;
   nativeServer: ServerRecord | null;
   nativeConsoleEnabled: boolean;
   consoleVisible: boolean;
@@ -28,7 +30,7 @@ type DockerDetailsDialogProps = {
 export function DockerDetailsDialog({
   container,
   activeServerBaseUrl,
-  canWriteControls,actionBusy,pendingAction,
+  canWriteControls,actionBusy,pendingAction,canDelete,onRequestDelete,
   nativeServer,
   nativeConsoleEnabled,
   consoleVisible,
@@ -41,7 +43,7 @@ export function DockerDetailsDialog({
   const running=container.status==="running"&&state==="running";
   const stopped=container.status==="stopped"&&(state==="exited"||state==="stopped");
   const actions:DockerAction[]=running?["stop","restart"]:stopped?["start"]:[];
-  if(pendingAction&&!actions.includes(pendingAction))actions.push(pendingAction);
+  if(pendingAction&&pendingAction!=="delete"&&!actions.includes(pendingAction))actions.push(pendingAction);
   const imageDisplay=container.image.replace(/sha256:([\da-f]{12})[\da-f]{52}/gi,"sha256:$1…");
   const updateLabel=dockerUpdateLabel(container.updateStatus);
 
@@ -125,6 +127,11 @@ export function DockerDetailsDialog({
             {action[0].toUpperCase()+action.slice(1)}</button>)}
         </div>:<small>Container actions unavailable for this state.</small>}
         {actions.length>0&&!canWriteControls && <small>Container controls unavailable.</small>}
+        {(canDelete||pendingAction==="delete")&&<div className="docker-delete-action">
+          <button className="danger-button" type="button" disabled={actionBusy||!canDelete} aria-busy={pendingAction==="delete"} onClick={onRequestDelete}>
+            {pendingAction==="delete"&&<LoaderCircle size={16} className="docker-action-spinner" aria-hidden="true"/>}Delete
+          </button>
+        </div>}
         <ContainerLogs server={nativeServer} containerId={container.id} enabled={logsEnabled}/>
         {consoleVisible&&<DirectTerminal server={nativeServer} target={{type:"container",container}} enabled={nativeConsoleEnabled} />}
       </div>

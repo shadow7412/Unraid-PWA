@@ -1668,3 +1668,8 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
  .storage-device-meta span {font-size:.72rem}
  .storage-device-usage {font-size:.72rem}
 }
+
+.docker-delete-action { display:flex; justify-content:flex-end; margin-block:.5rem; }
+button.danger-button { background:#a82b39; border-color:#da6973; color:#fff; }
+button.danger-button:hover:not(:disabled) { background:#c03b49; }
+.confirm-dialog--destructive h3,.confirm-dialog--destructive p { overflow-wrap:anywhere; }

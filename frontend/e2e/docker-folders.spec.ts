@@ -21,6 +21,8 @@ const organizer = [
 
 type MockOptions = {
   write?: boolean;
+  deleteAllowed?:boolean;
+  deleteRequests?:Array<{path:string;serverId:string|undefined;body:unknown}>;
   rows?: typeof containers;
   getLayout?: () => unknown;
   getServerId?: () => string;
@@ -42,7 +44,7 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
       return;
     }
     const payloads: Record<string, unknown> = {
-      "/api/servers/status": { configured: options.configured ?? true, id: "demo", name: "Demo", baseUrl: "http://example.test", scopes: options.write ? ["docker:update_any"] : ["read:docker", "read:vms", "read:array"], canWrite: Boolean(options.write) },
+      "/api/servers/status": { configured: options.configured ?? true, id: "demo", name: "Demo", baseUrl: "http://example.test", scopes: options.write ? ["docker:update_any",...(options.deleteAllowed?["docker:delete_any"]:[])] : ["read:docker", "read:vms", "read:array"], canWrite: Boolean(options.write) },
       "/api/servers": { activeServerId: "demo", servers: [{ id: "demo", name: "Demo", baseUrl: "http://example.test", accentColor: "orange" }] },
       "/api/settings/app": { themeMode: "dark", accentColor: "orange" },
       "/api/overview": dashboardSnapshot({ cpuPercent: 0, memoryPercent: 0, parity: { status: "unknown" }, lastParityCheck: {}, ups: { devices: [] }, unreadNotifications: { total: 0 }, notifications: [], accessUrls: [] }),
@@ -58,6 +60,7 @@ async function mockApi(page: import("@playwright/test").Page, layout: unknown, o
     }
     if (pathname.startsWith("/api/docker/") && route.request().method() === "POST") {
       options.requests?.push({ path: pathname, serverId: route.request().headers()["x-unraid-server-id"] });
+      if(pathname.endsWith("/delete"))options.deleteRequests?.push({path:pathname,serverId:route.request().headers()["x-unraid-server-id"],body:route.request().postDataJSON()});
       if(options.actionGate)await options.actionGate;
       const failed = pathname.includes(`/${options.failId}/`);
       await route.fulfill({ status: failed ? 403 : 200, contentType: "application/json", body: failed ? '{"error":"Permission denied"}' : '{"ok":true}' });
@@ -301,4 +304,80 @@ test("synthetic Docker tile prototype",async({page})=>{
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   if(process.env.DOCKER_TILES_MOBILE_SCREENSHOT)await page.screenshot({path:process.env.DOCKER_TILES_MOBILE_SCREENSHOT,fullPage:false,animations:"disabled"});
+});
+
+test("Delete requires named destructive confirmation, keeps Cancel focused, then serializes a confirmed forced removal",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  let release!:()=>void;const gate=new Promise<void>(resolve=>release=resolve);
+  const id="a".repeat(64),rows=[container(id,"Synthetic service","example/image")];
+  const requests:NonNullable<MockOptions["deleteRequests"]>=[];
+  const options:MockOptions={write:true,deleteAllowed:true,rows,deleteRequests:requests,actionGate:gate,failId:id};
+  await mockApi(page,null,options);
+  await page.getByRole("button",{name:"Open info for Synthetic service"}).click();
+  const details=page.getByRole("dialog",{name:"Docker details"});
+  const remove=details.getByRole("button",{name:"Delete",exact:true});
+  await remove.click();
+  const confirm=page.getByRole("dialog",{name:"Delete Synthetic service?"});
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole("button",{name:"Cancel"})).toBeFocused();
+  await expect(confirm).toContainText("forcibly stopped");
+  await expect(confirm).toContainText("writable container layer will be deleted");
+  await expect(confirm).toContainText("image, volumes, appdata and template are retained");
+  await confirm.getByRole("button",{name:"Cancel"}).click();
+  expect(requests).toEqual([]);
+  await remove.click();
+  await confirm.getByRole("button",{name:"Confirm delete"}).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(remove).toHaveAttribute("aria-busy","true");
+  await expect(remove).toBeDisabled();
+  await expect(details.getByRole("button",{name:"Restart"})).toBeDisabled();
+  await expect.poll(()=>requests).toEqual([{path:"/api/docker/"+id+"/delete",serverId:"demo",body:{name:"Synthetic service",state:"RUNNING"}}]);
+  release();
+  await expect(page.getByText(/Permission denied/)).toBeVisible();
+  await expect(remove).toBeEnabled();
+  options.failId=undefined;
+  await remove.click();await confirm.getByRole("button",{name:"Confirm delete"}).click();
+  await expect(details).toHaveCount(0);
+  await expect(page.getByText("Container deleted.",{exact:true})).toBeVisible();
+  expect(requests).toHaveLength(2);
+});
+test("Delete is not offered to update-only scopes",async({page})=>{
+  const rows=[container("a".repeat(64),"Synthetic service","example/image"),container("short-id","Short","example/image")];
+  // Explicit update permission is not equivalent to destructive permission.
+  await mockApi(page,null,{write:true,rows});
+  await page.getByRole("button",{name:"Open info for Synthetic service"}).click();
+  await expect(page.getByRole("button",{name:"Delete",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Stop",exact:true})).toBeEnabled();
+});
+test("Delete confirmation becomes unusable when the inventory is stale",async({page})=>{
+  const id="b".repeat(64),rows=[container(id,"Synthetic service","example/image")];
+  let stale=false;const requests:NonNullable<MockOptions["deleteRequests"]>=[];
+  await mockApi(page,null,{write:true,deleteAllowed:true,rows,deleteRequests:requests,
+    progressive:()=>({layout:null,refreshing:false,stale})});
+  await page.getByRole("button",{name:"Open info for Synthetic service"}).click();
+  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  const confirm=page.getByRole("dialog",{name:"Delete Synthetic service?"});
+  await expect(confirm.getByRole("button",{name:"Confirm delete"})).toBeEnabled();
+  stale=true;
+  await expect(confirm.getByRole("button",{name:"Confirm delete"})).toBeDisabled({timeout:12000});
+  expect(requests).toEqual([]);
+});
+
+for(const write of [true,false])test(`Delete rejects ${write?"missing full immutable ID":"read-only scopes"}`,async({page})=>{
+  const rows=[container(write?"short-id":"a".repeat(64),"Synthetic service","example/image")];
+  await mockApi(page,null,{write,deleteAllowed:true,rows});
+  await page.getByRole("button",{name:"Open info for Synthetic service"}).click();
+  await expect(page.getByRole("button",{name:"Delete",exact:true})).toHaveCount(0);
+});
+test("Changed container state invalidates a pending Delete confirmation",async({page})=>{
+  const id="c".repeat(64),rows=[container(id,"Synthetic service","example/image")];
+  const requests:NonNullable<MockOptions["deleteRequests"]>=[];
+  await mockApi(page,null,{write:true,deleteAllowed:true,rows,deleteRequests:requests,progressive:()=>({layout:null,refreshing:false,stale:false})});
+  await page.getByRole("button",{name:"Open info for Synthetic service"}).click();
+  await page.getByRole("button",{name:"Delete",exact:true}).click();
+  const confirm=page.getByRole("dialog",{name:"Delete Synthetic service?"});
+  await expect(confirm.getByRole("button",{name:"Confirm delete"})).toBeEnabled();
+  rows[0]={...rows[0],stateLabel:"EXITED",status:"stopped"};
+  await expect(confirm.getByRole("button",{name:"Confirm delete"})).toBeDisabled({timeout:12000});
+  expect(requests).toEqual([]);
 });
