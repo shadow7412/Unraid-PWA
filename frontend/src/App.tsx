@@ -1,4 +1,4 @@
-import {useEffect, useState} from "react";
+import {useEffect, useState, useSyncExternalStore} from "react";
 import {terminalAvailability, type TerminalAvailability} from "./lib/directTerminal";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { FrostedCard } from "./components/FrostedCard";
@@ -20,8 +20,19 @@ import { VmDetailsDialog } from "./components/app/VmDetailsDialog";
 import { VmsTab } from "./components/app/VmsTab";
 import { useUnraidAppController } from "./hooks/useUnraidAppController";
 
+// Match the desktop ribbon CSS, including mouse/trackpad capability. A
+// wide touchscreen keeps the same full-screen terminal and footer as mobile.
+const desktopQuery = "(min-width: 940px) and (hover: hover) and (pointer: fine)";
+const subscribeDesktop = (listener:()=>void) => {
+  const media=window.matchMedia(desktopQuery);
+  media.addEventListener("change",listener);
+  return ()=>media.removeEventListener("change",listener);
+};
+const isDesktop = ()=>window.matchMedia(desktopQuery).matches;
+
 export default function App() {
   const app = useUnraidAppController();
+  const desktop=useSyncExternalStore(subscribeDesktop,isDesktop);
   const [terminalAccess,setTerminalAccess]=useState<{serverId:string;baseUrl:string;access:TerminalAvailability;verified:boolean}|null>(null);
   const [terminalRefresh,setTerminalRefresh]=useState(0);
   const activeServer=app.activeServer;
@@ -64,6 +75,10 @@ export default function App() {
   const viewHasData=app.tab==="overview"?!!app.overview&&(!app.overview.sections||Object.values(app.overview.sections).some(section=>section.updatedAt!==null)):app.tab==="array"?!!app.arrayData:app.tab==="shares"?!!app.sharesData:app.tab==="docker"?!!app.docker:app.tab==="vms"?!!app.vmsData:true;
   const dataWrite=app.canWriteControls&&!app.offline&&app.dataState==="ready"&&viewHasData;
   const terminalMode = app.setupDone && hostTerminalVisible && app.tab === "terminal" && !app.addServerOpen;
+  const desktopRibbon=desktop&&app.setupDone&&!app.addServerOpen;
+  const navigation=app.setupDone&&!app.addServerOpen
+    ? <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified}/>
+    : null;
 
   useEffect(()=>{
     if (!terminalMode || !window.visualViewport) return;
@@ -82,7 +97,8 @@ export default function App() {
       <div className="gradient" />
 
       <section className="panel">
-        {!terminalMode && <AppHeader
+        {(!terminalMode||desktopRibbon) && <AppHeader
+          desktopNavigation={desktopRibbon?navigation:undefined}
           setupDone={app.setupDone}
           tab={app.tab}
           headerServerName={app.headerServerName}
@@ -97,7 +113,7 @@ export default function App() {
           onOpenSettings={() => app.setSettingsOpen(true)}
         />}
 
-        {!terminalMode && app.setupDone && !app.addServerOpen && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified} />}
+        {!terminalMode&&!desktopRibbon&&navigation}
 
         {!terminalMode&&<PwaUpdateControls/>}
 
@@ -278,7 +294,7 @@ export default function App() {
           onUpdateIntervalChange={app.setUpdateIntervalMs}
         />
 
-        {terminalMode && <AppTabBar tab={app.tab} onChange={app.setTab} terminalVisible={hostTerminalVisible} terminalVerified={terminalVerified} />}
+        {terminalMode&&!desktopRibbon&&navigation}
 
         <ConfirmDialog
           open={Boolean(app.pendingAction)}

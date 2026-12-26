@@ -1255,7 +1255,7 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 .ssh-settings-fields .checkbox-label { display: flex; align-items:center; }
 .ssh-settings-fields textarea { width: 100%; min-width: 0; box-sizing: border-box; color: inherit; background: transparent; border: 1px solid #ffffff40; border-radius: .4rem; padding: .5rem; -webkit-text-security: disc; }
 
-/* The host shell occupies the viewport with only the existing navigation footer. */
+/* The host shell fills the viewport; desktop uses the common top ribbon. */
 .app.app-terminal {
   height: 100vh;
   height: 100dvh;
@@ -1345,7 +1345,7 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
 
 
 /* The broad desktop workspace is not a scaled-up mobile viewport.
-   Desktop navigation is at the top; the touch/terminal footer is unchanged. */
+   Desktop navigation and server controls share one ribbon; the touch footer is unchanged. */
 .tabbar { z-index: 60; }
 .overview-grid, .array-page-grid, .shares-grid { min-width: 0; }
 @media (min-width: 740px) {
@@ -1371,40 +1371,99 @@ button.docker-folder-action { min-width: 42px; min-height: 44px; padding: 0; ali
     padding-inline: clamp(.9rem, 1.5vw, 2rem);
   }
   .app:not(.app-terminal) .panel { padding-bottom: 1rem; }
-  .app:not(.app-terminal) .header {
-    justify-content: flex-start;
-    min-height: 50px;
+  .app.app-terminal:not(.container-tool-page) {
+    padding: calc(var(--safe-top) + .55rem) clamp(.9rem, 1.5vw, 2rem) calc(var(--safe-bottom) + .55rem);
   }
-  .app:not(.app-terminal) .header-title-stack { justify-items: start; }
-  .app:not(.app-terminal) .header h1 { text-align: left; }
-  .app:not(.app-terminal) .tabbar {
+  .desktop-ribbon {
     position: sticky;
     top: .5rem;
+    flex: none;
+    justify-content: space-between;
+    min-height: 0;
+    width: 100%;
+    gap: .5rem;
+    padding: .3rem;
+    margin-bottom: .65rem;
+    border-radius: 5px;
+    border: 1px solid #ffffff36;
+    background: #0f172acc;
+    backdrop-filter: blur(14px) saturate(130%);
+    box-shadow: 0 12px 35px #00000059;
+  }
+  .app.theme-light .desktop-ribbon {
+    border-color: #33415533;
+    background: #e2e8f0e3;
+    box-shadow: 0 12px 28px #33415524;
+    color: #0f172a;
+  }
+  .desktop-ribbon .tabbar {
+    position: static;
     left: auto;
     bottom: auto;
     transform: none;
-    width: 100%;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
     max-width: none;
-    border-radius: 5px;
+    margin: 0;
+    padding: 0;
     gap: .25rem;
-    padding: .3rem;
-    margin-bottom: .65rem;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
   }
-  .app:not(.app-terminal) .tabbar button {
+  .app.theme-light .desktop-ribbon .tabbar {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+  .desktop-ribbon .tabbar button {
     flex: 0 1 auto;
     flex-direction: row;
     align-items: center;
     justify-content: center;
-    gap: .4rem;
-    min-width: 5.8rem;
-    padding: .45rem .8rem;
+    gap: .35rem;
+    min-width: 0;
+    padding: .45rem .65rem;
     border-radius: 5px;
+    white-space: nowrap;
   }
-  .app:not(.app-terminal) .tabbar .tab-label { font-size: .82rem; }
-  .app:not(.app-terminal) .tabbar .tab-icon {
+  .desktop-ribbon .tabbar .tab-label { font-size: .82rem; }
+  .desktop-ribbon .tabbar .tab-icon {
+    flex: none;
     border: 0;
     background: transparent;
   }
+  .desktop-ribbon .header-actions {
+    position: static;
+    transform: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: .45rem;
+  }
+  .desktop-ribbon .circle-button { flex: none; }
+  .ribbon-server-context {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .55rem;
+    min-width: 0;
+  }
+  .desktop-ribbon .ribbon-server-name {
+    font-size: .95rem;
+    line-height: 1.25;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .desktop-ribbon .server-switcher-popover,
+  .desktop-ribbon .server-switcher-trigger { min-width: 0; }
+  .desktop-ribbon .header-status { flex: none; white-space: nowrap; }
+  .desktop-ribbon .header-status-retry:disabled { display: none; }
+  .app-terminal .desktop-ribbon { position: relative; top: auto; }
   .overview-grid .card { padding: .65rem .8rem; }
   .overview-grid .icon-row { margin: .45rem 0; font-size: .9rem; }
   .overview-grid .section-header h2 { font-size: 1.04rem; }

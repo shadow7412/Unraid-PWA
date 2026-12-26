@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Settings } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ServerRecord, Tab } from "../../types";
 
@@ -13,6 +13,7 @@ const TAB_LABELS: Record<string, string> = {
 };
 
 type AppHeaderProps = {
+  desktopNavigation?: ReactNode;
   setupDone: boolean;
   tab: Tab;
   headerServerName: string;
@@ -26,6 +27,7 @@ type AppHeaderProps = {
 };
 
 export function AppHeader({
+  desktopNavigation,
   setupDone,
   tab,
   headerServerName,
@@ -160,53 +162,52 @@ export function AppHeader({
         )
       : null;
 
+  const desktopRibbon=desktopNavigation!=null;
+  const status=setupDone&&tab==="overview"?(
+    <small className={offline||dataState==="unavailable" ? "header-status offline" : "header-status online"}>
+      <span className="header-status-dot" aria-hidden />
+      {offline?"offline":dataState==="unavailable"?"API unavailable":dataState==="loading"?"connecting":"online"}
+      <button type="button" className="header-status-retry" onClick={onRetry} disabled={!offline&&dataState!=="unavailable"}>Retry</button>
+    </small>
+  ):null;
+  const switcher=setupDone&&servers.length>1&&activeServerId?(
+    <div className="server-switcher-popover" ref={switcherRef}>
+      <button
+        className="server-switcher-trigger"
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={switcherOpen}
+        aria-controls={switcherId}
+        onClick={()=>setSwitcherOpen(value=>!value)}
+        ref={triggerRef}
+      >
+        <span className="server-switcher-dot" style={{backgroundColor:activeServer?.accentColor??"#ea580c"}} aria-hidden/>
+        <span className="server-switcher-label">{activeServer?.name??"Select server"}</span>
+        <ChevronDown size={15}/>
+      </button>
+    </div>
+  ):null;
   return (
     <>
-      <header className="header">
-        <div className="header-title-stack">
-          <h1>{title}</h1>
-          {setupDone && tab === "overview" ? (
-            <small className={offline||dataState==="unavailable" ? "header-status offline" : "header-status online"}>
-              <span className="header-status-dot" aria-hidden />
-              {offline?"offline":dataState==="unavailable"?"API unavailable":dataState==="loading"?"connecting":"online"}
-              <button type="button" className="header-status-retry" onClick={onRetry} disabled={!offline&&dataState!=="unavailable"}>Retry</button>
-            </small>
-          ) : null}
-        </div>
+      <header className={desktopRibbon?"header desktop-ribbon":"header"}>
+        {desktopRibbon?desktopNavigation:(
+          <div className="header-title-stack">
+            <h1>{title}</h1>
+            {status}
+          </div>
+        )}
         <div className="header-actions">
-          {setupDone && servers.length > 1 && activeServerId ? (
-            <div className="server-switcher-popover" ref={switcherRef}>
-              <button
-                className="server-switcher-trigger"
-                type="button"
-                aria-haspopup="listbox"
-                aria-expanded={switcherOpen}
-                aria-controls={switcherId}
-                onClick={() => setSwitcherOpen((value) => !value)}
-                ref={triggerRef}
-              >
-                <span
-                  className="server-switcher-dot"
-                  style={{ backgroundColor: activeServer?.accentColor ?? "#ea580c" }}
-                  aria-hidden
-                />
-                <span className="server-switcher-label">
-                  {activeServer?.name ?? "Select server"}
-                </span>
-                <ChevronDown size={15} />
-              </button>
+          {desktopRibbon?(
+            <div className="ribbon-server-context">
+              {switcher??<h1 className="ribbon-server-name" title={headerServerName}>{headerServerName}</h1>}
+              {status}
             </div>
-          ) : null}
-          {setupDone ? (
-            <button
-              className="circle-button"
-              type="button"
-              aria-label="Settings"
-              onClick={onOpenSettings}
-            >
-              <Settings size={18} />
+          ):switcher}
+          {setupDone&&(
+            <button className="circle-button" type="button" aria-label="Settings" onClick={onOpenSettings}>
+              <Settings size={18}/>
             </button>
-          ) : null}
+          )}
         </div>
       </header>
       {switcherMenu}
