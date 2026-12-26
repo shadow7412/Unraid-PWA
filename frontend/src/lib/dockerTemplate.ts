@@ -5,7 +5,7 @@ export type TemplateChange={kind:"repository";value:string}|{kind:"set";type:str
 export type EditorResult<T>={ok:true;result:T}|{ok:false;error:string;conflicts?:Record<string,string[]>;status?:number};
 export async function templateRequest<T>(server:string,id:string,input:Record<string,unknown>,signal?:AbortSignal):Promise<EditorResult<T>>{
   try{
-    const folder=input.action==="folder-load"||input.action==="folder-save";
+    const folder=input.action==="folder-load"||input.action==="folder-save"||input.action==="folder-create";
     const url=folder?"/api/docker/folder":"/terminal-api/docker-template?server="+encodeURIComponent(server);
     const response=await fetch(url,{
       method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,

@@ -455,16 +455,17 @@ apiRouter.get("/array/physical", async (req,res) => {
 
 // Only the existing fixed broker operation is forwarded. Native organizer
 // layouts have their own semantics and cannot be edited as FolderView JSON.
-apiRouter.post("/docker/folder",requireCsrf,(req,res,next)=>req.body?.action==="folder-save"?writeRateLimit(req,res,next):next(),async(req,res)=>{
+apiRouter.post("/docker/folder",requireCsrf,(req,res,next)=>["folder-save","folder-create"].includes(req.body?.action)?writeRateLimit(req,res,next):next(),async(req,res)=>{
   res.setHeader("Cache-Control","no-store");
   try{
     const server=await loadServer();
     if(!server||req.get("x-unraid-server-id")!==server.id){res.status(409).json({ok:false,error:"Active server changed"});return;}
     if(!hasWriteScopes(server.scopes)||!needsOwnerFolders(server)){res.status(403).json({ok:false,error:"Folder membership unavailable"});return;}
     const body=req.body;
-    const keys=body?.action==="folder-load"?["id","action"]:body?.action==="folder-save"?["id","action","revision","folderId"]:[];
+    const keys=body?.action==="folder-create"?["id","action","revision","name"]:body?.action==="folder-load"?["id","action"]:body?.action==="folder-save"?["id","action","revision","folderId"]:[];
     if(!keys.length||!body||Object.keys(body).some(k=>!keys.includes(k))||typeof body.id!=="string"||!(/^[a-f0-9]{64}$/).test(body.id)||
-      (body.action==="folder-save"&&(!(/^[a-f0-9]{64}$/).test(body.revision??"")||!(body.folderId===null||typeof body.folderId==="string")))){
+      (body.action==="folder-save"&&(!(/^[a-f0-9]{64}$/).test(body.revision??"")||!(body.folderId===null||typeof body.folderId==="string")))||
+      (body.action==="folder-create"&&(!(/^[a-f0-9]{64}$/).test(body.revision??"")||typeof body.name!=="string"||!body.name.trim()||/[<>\x00-\x1f\x7f-\x9f]/.test(body.name.trim())))){
       res.status(400).json({ok:false,error:"Invalid folder request"});return;
     }
     const reply=await ownerFolderMembership(server,ownerFolderCookie(req),body);
