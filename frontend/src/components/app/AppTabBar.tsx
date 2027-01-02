@@ -1,4 +1,5 @@
 import { Boxes, Folder, Gauge, HardDrive, Monitor, Terminal, type LucideIcon } from "lucide-react";
+import {PAGE_PATHS} from "../../lib/pageRoutes";
 import type { Tab } from "../../types";
 
 const TAB_LABELS: Record<Tab, string> = {
@@ -30,12 +31,22 @@ export function AppTabBar({ tab, onChange,terminalVisible,terminalVerified }: Ap
   return (
     <nav className="tabbar">
       {TABS.filter(item=>item.id!=="terminal"||terminalVisible).map((item) => (
-        <button key={item.id} className={tab === item.id ? "active" : ""} disabled={item.id==="terminal"&&!terminalVerified} title={item.id==="terminal"&&!terminalVerified?"Terminal access temporarily unavailable":undefined} onClick={() => onChange(item.id)}>
+        <a key={item.id} className={tab === item.id ? "active" : ""}
+          href={item.id==="terminal"&&!terminalVerified?undefined:PAGE_PATHS[item.id]}
+          role="link" aria-current={tab===item.id?"page":undefined}
+          aria-disabled={item.id==="terminal"&&!terminalVerified?true:undefined}
+          title={item.id==="terminal"&&!terminalVerified?"Terminal access temporarily unavailable":undefined}
+          onClick={event=>{
+            if(item.id==="terminal"&&!terminalVerified){event.preventDefault();return;}
+            if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+            event.preventDefault();
+            onChange(item.id);
+          }}>
           <span className="tab-icon">
             <item.icon size={16} />
           </span>
           <span className="tab-label">{TAB_LABELS[item.id]}</span>
-        </button>
+        </a>
       ))}
     </nav>
   );

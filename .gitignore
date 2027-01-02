@@ -33,3 +33,6 @@ frontend/blob-report/
 frontend/playwright/.cache/
 *.log
 npm-debug.log*
+
+terminal/templatePatch.js
+terminal/__pycache__/

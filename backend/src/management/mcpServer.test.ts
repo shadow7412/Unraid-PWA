@@ -21,8 +21,8 @@ test("real HTTP MCP requires a scoped token, rejects browser origins, exposes on
         ],
       },
     }) as T;
-  const manager = new DockerManagement(gql, new Set(["fixture"]));
-  const app = createManagementApp({ manager, allowedWriteNames: new Set(["fixture"]), bearer });
+  const manager = new DockerManagement(gql, "mcp-self");
+  const app = createManagementApp({ manager, writesEnabled: true, bearer });
   const http = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => http.once("listening", r));
   const url = "http://127.0.0.1:" + (http.address() as AddressInfo).port + "/mcp";
@@ -70,7 +70,7 @@ test("real HTTP MCP requires a scoped token, rejects browser origins, exposes on
         bearer,
       )
     ).text();
-    assert.ok(rejected.includes("not enabled"));
+    assert.ok(rejected.includes("exact name"));
   } finally {
     await new Promise<void>((r) => http.close(() => r()));
   }
@@ -88,11 +88,11 @@ test("HTTP MCP previews a byte-preserving template diff, confirms revisions, and
   const xml =
     '<Container><Repository>repo:old</Repository><Config Type="Label" Target="keep">keep</Config><Config Type="Variable" Target="PASSWORD">private-fixture-secret</Config></Container>';
   await fs.writeFile(filename, xml, { mode: 0o600 });
-  const gql: Graphql = async <T>() => ({ docker: { containers: [] } }) as T;
+  const gql: Graphql = async <T>() => ({ docker: { containers: [{id:"docker:fixture",names:["/fixture"],image:"repo:old",imageId:"sha256:old",state:"RUNNING",status:"Up"}] } }) as T;
   const events: unknown[] = [];
   const app = createManagementApp({
-    manager: new DockerManagement(gql, new Set(["fixture"])),
-    allowedWriteNames: new Set(["fixture"]),
+    manager: new DockerManagement(gql, "mcp-self"),
+    writesEnabled: true,
     bearer,
     templates: new TemplateStore(
       templates,
@@ -157,4 +157,32 @@ test("HTTP MCP previews a byte-preserving template diff, confirms revisions, and
     await new Promise<void>((r) => http.close(() => r()));
     await fs.rm(base, { recursive: true, force: true });
   }
+});
+
+test("HTTP MCP previews a tag on any exact existing target and applies only the immutable approved candidate", async () => {
+  const requests: unknown[] = [];
+  const pin = "registry.test/unlisted@sha256:" + "a".repeat(64);
+  const revision = "b".repeat(64);
+  const gql: Graphql = async <T>() => ({ docker: { containers: [
+    {id:"docker:unlisted",names:["/unlisted"],image:"registry.test/unlisted:old",imageId:"sha256:old",state:"RUNNING",status:"Up"},
+    {id:"docker:management",names:["/management"],image:"registry.test/management:old",imageId:"sha256:mcp",state:"RUNNING",status:"Up"},
+  ]}}) as T;
+  const app = createManagementApp({manager:new DockerManagement(gql,"management"),writesEnabled:true,bearer,pinned:async request=>{requests.push(request);return {to:pin,revision,tag:"2027-RC"};}});
+  const http = app.listen(0,"127.0.0.1"); await new Promise<void>(r=>http.once("listening",r));
+  const call=async (name:string,args:unknown)=>{
+    const response=await fetch("http://127.0.0.1:"+(http.address() as AddressInfo).port+"/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+bearer},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}})});
+    return (await response.json()).result;
+  };
+  try {
+    const preview=await call("preview_pinned_image_deployment",{name:"unlisted",image:"2027-RC"});
+    assert.equal(preview.isError,undefined);
+    assert.equal(JSON.parse(preview.content[0].text).to,pin);
+    const result=await call("deploy_pinned_image",{name:"unlisted",image:pin,revision,tag:"2027-RC"});
+    assert.equal(result.isError,undefined);
+    assert.deepEqual(requests,[{action:"preview",name:"unlisted",image:"2027-RC"},{action:"apply",name:"unlisted",image:pin,revision,tag:"2027-RC"}]);
+    assert.equal((await call("deploy_pinned_image",{name:"unlisted",image:"2027-RC",revision})).isError,true);
+    assert.equal((await call("preview_pinned_image_deployment",{name:"missing",image:"2027-RC"})).isError,true);
+    assert.equal((await call("preview_pinned_image_deployment",{name:"management",image:"2027-RC"})).isError,true);
+    assert.equal(requests.length,2);
+  } finally {await new Promise<void>(r=>http.close(()=>r()));}
 });

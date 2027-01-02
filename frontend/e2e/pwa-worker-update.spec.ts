@@ -25,7 +25,7 @@ test("installed stale worker upgrades, serves current online HTML, discards prev
     if(p.startsWith("/api/")){
       send("application/json",JSON.stringify(p==="/api/servers/status"?{configured:false}:{}));return;
     }
-    if(p==="/"||p==="/container-tool"){navReads++;send("text/html",readFileSync(path.join(dist,"index.html")));return;}
+    if(p==="/"||p==="/container-tool"||p==="/docker"){navReads++;send("text/html",readFileSync(path.join(dist,"index.html")));return;}
     if(p.startsWith("/assets/")||["/index.html","/sw.js","/clear-old-runtime-cache.js","/manifest.webmanifest","/icon.svg","/icon-192.png","/icon-512.png","/apple-touch-icon-180x180.png"].includes(p)||/^\/workbox-[-a-zA-Z0-9]+\.js$/.test(p)){
       const file=path.join(dist,p);
       if(existsSync(file)){send(p.endsWith(".html")?"text/html":p.endsWith(".js")?"text/javascript":p.endsWith(".css")?"text/css":p.endsWith(".png")?"image/png":"application/octet-stream",readFileSync(file));return;}
@@ -64,6 +64,13 @@ test("installed stale worker upgrades, serves current online HTML, discards prev
     const configFailure=page.waitForEvent("requestfailed",{predicate:r=>new URL(r.url()).pathname==="/api/servers/status"&&r.failure()?.errorText!=="net::ERR_ABORTED"});
     await page.reload();
     await configFailure;
+    await expect(page.getByText("Could not check server configuration. Retrying automatically.")).toBeVisible();
+    // A direct page navigation must also boot the previously installed shell
+    // offline rather than treating the new route as a network-only error page.
+    const routeFailure=page.waitForEvent("requestfailed",{predicate:r=>new URL(r.url()).pathname==="/api/servers/status"&&r.failure()?.errorText!=="net::ERR_ABORTED"});
+    await page.goto(origin+"/docker");
+    await routeFailure;
+    await expect(page).toHaveURL(origin+"/docker");
     await expect(page.getByText("Could not check server configuration. Retrying automatically.")).toBeVisible();
     originOffline=false;
     await context.setOffline(false);

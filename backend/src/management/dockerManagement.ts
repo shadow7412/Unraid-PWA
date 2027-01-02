@@ -71,7 +71,7 @@ export class DockerManagement {
   private active = new Set<string>();
   constructor(
     private readonly gql: Graphql,
-    private readonly writeNames: ReadonlySet<string>,
+    private readonly selfName?: string,
   ) {}
   async list(): Promise<Container[]> {
     const response = await this.gql<{ docker: { containers: Container[] } }>(
@@ -79,9 +79,12 @@ export class DockerManagement {
     );
     return response.docker.containers.map(safeContainer);
   }
-  private async exact(name: string) {
+  async exact(name: string) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name)) throw new Error("Invalid exact container name");
     const found = (await this.list()).filter((c) => c.names.includes(name));
     if (found.length !== 1) throw new Error("Expected exactly one container with this exact name");
+    if (this.selfName && found[0].names.includes(this.selfName))
+      throw new Error("Use native Unraid to manage the MCP service itself");
     return found[0];
   }
   private async capabilities() {
@@ -91,7 +94,6 @@ export class DockerManagement {
     return new Set(result.__type?.fields.map((f) => f.name) ?? []);
   }
   async preview(name: string, action: LifecycleAction): Promise<LifecyclePlan> {
-    if (!this.writeNames.has(name)) throw new Error("Container is not enabled for management");
     const container = await this.exact(name);
     const supported = await this.capabilities();
     const native = action === "update" ? "updateContainer" : action;

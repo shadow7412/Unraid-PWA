@@ -5,7 +5,6 @@ import { FrostedCard } from "./components/FrostedCard";
 import { SectionHeader } from "./components/SectionHeader";
 import { SkeletonLine } from "./components/SkeletonLine";
 import { Toast } from "./components/Toast";
-import {PwaUpdateControls} from "./components/PwaUpdate";
 import { AppHeader } from "./components/app/AppHeader";
 import { AppTabBar } from "./components/app/AppTabBar";
 import { ArrayTab } from "./components/app/ArrayTab";
@@ -46,7 +45,7 @@ export default function App() {
     let timer:number;let controller:AbortController|null=null;let stopped=false;
     if(!activeServer||!app.setupDone){setTerminalAccess(null);return;}
     const server=activeServer;
-    const markUnverified=()=>setTerminalAccess(old=>old?.serverId===server.id&&old.baseUrl===server.baseUrl?{...old,verified:false}:old);
+    const markUnverified=()=>setTerminalAccess(old=>old?.serverId===server.id&&old.baseUrl===server.baseUrl?{...old,verified:false}:{serverId:server.id,baseUrl:server.baseUrl,access:{host:false,container:false},verified:false});
     if(app.offline){markUnverified();return;}
     async function refresh(){
       if(stopped||controller)return;
@@ -66,11 +65,6 @@ export default function App() {
     void refresh();
     return()=>{stopped=true;controller?.abort();window.clearTimeout(timer);document.removeEventListener("visibilitychange",visible);};
   },[activeServer?.id,activeServer?.baseUrl,app.setupDone,app.offline,terminalRefresh,app.settingsOpen]);
-  useEffect(()=>{
-    // Only a definitive response (or a switch away from the previous profile)
-    // removes a previously available terminal, not a failed status request.
-    if(app.tab==="terminal"&&!hostTerminalVisible)app.setTab("overview");
-  },[app.tab,hostTerminalVisible]);
   const selectedDocker = app.selectedDocker;
   const selectedVm = app.selectedVm;
   const showSetupForm = app.configurationKnown && (!app.setupDone || app.addServerOpen);
@@ -124,11 +118,10 @@ export default function App() {
             void app.activateServer(id);
           }}
           onOpenSettings={() => app.setSettingsOpen(true)}
+          showPwaUpdate={!terminalMode}
         />}
 
         {!terminalMode&&!desktopRibbon&&navigation}
-
-        {!terminalMode&&<PwaUpdateControls/>}
 
         {!app.configurationKnown && (
           <FrostedCard>
@@ -203,6 +196,13 @@ export default function App() {
 
         {app.setupDone && app.tab === "shares" && app.sharesData && <SharesTab shares={app.sharesData.shares} />}
 
+        {app.setupDone&&!showSetupForm&&app.tab==="terminal"&&!terminalMode&&(
+          <FrostedCard>
+            <SectionHeader title={terminalVerified||app.offline||terminalConfig?"Terminal unavailable":"Checking terminal access"}/>
+            <p role="status">{terminalVerified?"Host terminal is not configured or allowed for this server.":app.offline?"Terminal requires an online connection.":terminalConfig?"Could not verify terminal access. Retrying automatically.":"Waiting for terminal authorization."}</p>
+            {!app.offline&&!terminalVerified&&<button type="button" onClick={()=>setTerminalRefresh(value=>value+1)}>Retry</button>}
+          </FrostedCard>
+        )}
         {terminalMode && (
           <DirectTerminal key={app.activeServerId ?? "none"} server={app.activeServer} target={{type:"host"}}
             enabled={app.configurationKnown && terminalVerified && app.canWriteControls && !app.addServerOpen}/>
@@ -228,12 +228,23 @@ export default function App() {
             consoleVisible={consoleVisible}
             logsEnabled={!app.offline && app.dataState==="ready" && app.docker?.serverId === app.activeServerId}
             nativeConsoleEnabled={terminalVerified && dataWrite && app.docker?.serverId === app.activeServerId}
+            nativeEditorEnabled={hostTerminalVisible&&terminalVerified&&app.docker?.serverId===app.activeServerId}
             canWriteControls={dataWrite&&app.docker?.serverId===app.activeServerId&&!app.docker?.inventoryStale}
             actionBusy={Boolean(app.dockerAction)}
             canDelete={canDelete}
             onRequestDelete={()=>{if(canDelete&&currentDelete)app.setPendingAction(currentDelete);}}
             pendingAction={app.dockerAction?.containerId===selectedDocker.id&&app.dockerAction.serverId===app.activeServerId?app.dockerAction.action:null}
             onClose={() => app.setDockerInfoOpenId(null)}
+            onTemplateSaved={()=>{app.setDockerInfoOpenId(null);app.refreshData();}}
+            onFolderSaved={app.refreshData}
+            onRequestUpdate={async template=>{
+              if(!dataWrite||!app.activeServerId||app.docker?.serverId!==app.activeServerId||app.docker.inventoryStale||app.dockerAction||
+                selectedDocker.composeProject||selectedDocker.updateStatus!=="UPDATE_AVAILABLE"||!terminalVerified||!hostTerminalVisible)return false;
+              const id=selectedDocker.id;
+              const ok=await app.runDockerImageUpdate(app.activeServerId,id,template);
+              if(ok)app.setDockerInfoOpenId(current=>current===id?null:current);
+              return ok;
+            }}
             onRequestAction={(action) => {
               if(dataWrite&&app.activeServerId&&app.docker?.serverId===app.activeServerId&&!app.docker.inventoryStale&&!app.dockerAction)
                 void app.runDockerAction(app.activeServerId,selectedDocker.id,action);

@@ -1,10 +1,11 @@
-import { Activity, ChevronDown, ChevronRight, CircleX, Folder, Info, MoreHorizontal } from "lucide-react";
+import { Activity, ChevronDown, ChevronRight, CircleX, Folder, MoreHorizontal } from "lucide-react";
 import { useState } from "react";
+import { useDockerLayoutMotion } from "../../hooks/useDockerLayoutMotion";
 import { dockerIconProxyUrl } from "../../lib/ui";
 import { countDockerOrganizer, dockerFolderKey, filterDockerOrganizer, findDockerFolder, folderContainers, projectDockerOrganizer } from "../../lib/dockerOrganizer";
 import type { DockerData, DockerOrganizerNode } from "../../types";
 import { FrostedCard } from "../FrostedCard";
-import { StatusPill } from "../StatusPill";
+import { DockerTileState, dockerTileStateLabel } from "./DockerTileState";
 import { DockerLogo } from "../DockerLogo";
 import { DockerUpdateStatus } from "./DockerUpdateStatus";
 import { DockerFolderActionsDialog, type FolderActionPlan } from "./DockerFolderActionsDialog";
@@ -28,6 +29,14 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
   const nodes = docker ? filterDockerOrganizer(docker, dockerSearch, fullNodes) : [];
   const containers = new Map(docker?.containers.map((item) => [item.id, item]));
 
+  function structure(items:DockerOrganizerNode[]):unknown[]{
+    return items.map(node=>node.type==="folder"
+      ? [dockerFolderKey(node),node.name,structure(node.children)]
+      : ["container:"+node.containerId,containers.get(node.containerId)?.name]);
+  }
+  const listRef=useDockerLayoutMotion(JSON.stringify(structure(fullNodes)),
+    JSON.stringify([dockerSearch,Array.from(expanded).sort()]),Boolean(docker?.inventoryStale));
+
   function renderNodes(items: DockerOrganizerNode[]) {
     const groups: Array<{type:"tiles";items:Extract<DockerOrganizerNode,{type:"container"}>[]} | Extract<DockerOrganizerNode,{type:"folder"}>> = [];
     for(const item of items){
@@ -49,7 +58,7 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
         const other = descendants.length - running - stopped;
         return (
           <section className="docker-folder" key={key} data-folder-source={item.source??"organizer"}>
-            <div className="docker-folder-header">
+            <div className="docker-folder-header" data-docker-layout-key={"folder:"+key}>
             <button
               className="docker-folder-toggle"
               type="button"
@@ -91,20 +100,19 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
           const container=containers.get(containerId);
           if(!container)return null;
           return (
-            <FrostedCard className="docker-container-card" key={container.id}>
-              <button type="button" className="docker-tile-button" aria-label={`Open info for ${container.name}`}
+            <article className="card docker-container-card" key={container.id} data-docker-layout-key={"container:"+container.id}>
+              <button type="button" className="docker-tile-button" aria-label={`Open info for ${container.name}`} aria-description={dockerTileStateLabel(container,Boolean(docker?.inventoryStale))}
                 onClick={()=>onOpenContainerInfo(container.id)}>
                 <div className="docker-tile-heading">
                   <DockerLogo name={container.name} iconUrl={container.iconUrl} fallbackIconUrl={dockerIconProxyUrl(container.id,activeServerId??undefined)} />
                   <h3 className="docker-tile-name" title={container.name}>{container.name}</h3>
-                  <Info className="docker-tile-info" size={15} aria-hidden="true"/>
+                  <DockerTileState container={container} stale={Boolean(docker?.inventoryStale)}/>
                 </div>
                 <div className="docker-tile-status">
-                  <StatusPill status={container.status} />
                   {!docker?.inventoryStale&&<DockerUpdateStatus status={container.updateStatus}/>}
                 </div>
               </button>
-            </FrostedCard>
+            </article>
           );
         })}
       </div>;
@@ -132,7 +140,7 @@ export function DockerTab({ docker, activeServerId, canWriteControls, dockerSear
       </FrostedCard>
       {docker?.inventoryStale && <p className="docker-search-count">Last known inventory · refresh unavailable</p>}
       {searching && <p className="docker-search-count">{countDockerOrganizer(nodes)} results</p>}
-      <div className="docker-list">
+      <div className="docker-list" ref={listRef}>
         {renderNodes(nodes)}
         {docker && nodes.length === 0 && <p className="docker-empty">{searching ? "No matching containers or folders" : "No containers"}</p>}
       </div>

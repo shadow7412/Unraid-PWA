@@ -1,5 +1,7 @@
 import { useRef,useState,type Dispatch,type SetStateAction } from "react";
 import { callApi, getCsrfFromCookie, isApiAbortError } from "../api";
+import {containerDigest} from "../lib/directTerminal";
+import {templateRequest,type TemplateData} from "../lib/dockerTemplate";
 import type { DockerAction, DockerDeleteTarget, PendingAction, ServerRecord } from "../types";
 
 type ConnectionTestResponse = {
@@ -46,7 +48,7 @@ type UseUnraidActionsInput = {
 export function useUnraidActions(input: UseUnraidActionsInput) {
   const arrayRunning=useRef(false);
   const [arrayActionRunning,setArrayActionRunning]=useState(false);
-  const dockerActionRef=useRef<{serverId:string;containerId:string;action:DockerAction|"delete"}|null>(null);
+  const dockerActionRef=useRef<{serverId:string;containerId:string;action:DockerAction|"delete"|"update"}|null>(null);
   const [dockerAction,setDockerAction]=useState(dockerActionRef.current);
   async function submitDockerAction(serverId:string,containerId:string,action:DockerAction|"delete",body?:{name:string;state:string}):Promise<boolean>{
     if(dockerActionRef.current||input.activeServerId!==serverId)return false;
@@ -62,6 +64,26 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
     }catch(error){
       input.setMessage(error instanceof Error?error.message:"Container action failed.");
       input.setMessageVariant("error");return false;
+    }finally{
+      input.setReloadNonce(current=>current+1);
+      dockerActionRef.current=null;setDockerAction(null);
+    }
+  }
+  async function runDockerImageUpdate(serverId:string,containerId:string,template:TemplateData):Promise<boolean>{
+    const id=containerDigest(containerId);
+    if(dockerActionRef.current||input.activeServerId!==serverId||!id||template.action!=="edit"||template.canUpdate!==true||!template.templateRevision)return false;
+    const operation={serverId,containerId,action:"update" as const};
+    dockerActionRef.current=operation;setDockerAction(operation);
+    input.setMessage("");input.setMessageVariant(undefined);
+    try{
+      const response=await templateRequest<{status:string;containerId:string}>(serverId,id,{
+        action:"update",revision:template.revision,templateRevision:template.templateRevision,
+      });
+      if(response.ok&&response.result?.status==="updated"&&/^[a-f0-9]{64}$/.test(response.result.containerId)&&response.result.containerId!==id){
+        input.setMessage("Container updated.");input.setMessageVariant("success");return true;
+      }
+      const detail=!response.ok&&response.status===409?response.error:"Update outcome could not be confirmed.";
+      input.setMessage(detail+" Reload container details before retrying.");input.setMessageVariant("error");return false;
     }finally{
       input.setReloadNonce(current=>current+1);
       dockerActionRef.current=null;setDockerAction(null);
@@ -373,7 +395,7 @@ export function useUnraidActions(input: UseUnraidActionsInput) {
     handleTestConnection,
     runAction,
     arrayActionRunning,
-    dockerAction,runDockerAction,runDockerDelete,
+    dockerAction,runDockerAction,runDockerDelete,runDockerImageUpdate,
     activateServer,
     renameServerById,
     setServerTrustSelfSigned,

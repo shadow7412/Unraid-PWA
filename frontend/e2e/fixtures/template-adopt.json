@@ -1,0 +1,89 @@
+{
+  "view": {
+    "revision": "ece5126c501f9d4bc4139d116f7185766112f2283781d8f6851b7e39922c7680",
+    "name": "Example Media",
+    "repository": "ghcr.io/example/media:1.4",
+    "network": "bridge",
+    "preservedExtraParameters": false,
+    "rows": [
+      {
+        "type": "Port",
+        "target": "8080",
+        "name": "Port 8080",
+        "mode": "tcp",
+        "value": "8090",
+        "masked": false,
+        "advanced": false,
+        "required": false,
+        "editable": true
+      },
+      {
+        "type": "Path",
+        "target": "/config",
+        "name": "/config",
+        "mode": "rw",
+        "value": "/mnt/user/appdata/example-media",
+        "masked": false,
+        "advanced": false,
+        "required": false,
+        "editable": true
+      },
+      {
+        "type": "Path",
+        "target": "/media",
+        "name": "/media",
+        "mode": "ro",
+        "value": "/mnt/user/media",
+        "masked": false,
+        "advanced": false,
+        "required": false,
+        "editable": true
+      },
+      {
+        "type": "Variable",
+        "target": "TZ",
+        "name": "TZ",
+        "mode": "",
+        "value": null,
+        "masked": true,
+        "advanced": false,
+        "required": false,
+        "editable": true
+      },
+      {
+        "type": "Variable",
+        "target": "API_TOKEN",
+        "name": "API_TOKEN",
+        "mode": "",
+        "value": null,
+        "masked": true,
+        "advanced": true,
+        "required": false,
+        "editable": true
+      },
+      {
+        "type": "Label",
+        "target": "org.opencontainers.image.description",
+        "name": "org.opencontainers.image.description",
+        "mode": "",
+        "value": "Example media service",
+        "masked": false,
+        "advanced": true,
+        "required": false,
+        "editable": true
+      },
+      {
+        "type": "Device",
+        "target": "/dev/dri",
+        "name": "/dev/dri",
+        "mode": "",
+        "value": "/dev/dri",
+        "masked": false,
+        "advanced": true,
+        "required": false,
+        "editable": false
+      }
+    ]
+  },
+  "warnings": []
+}

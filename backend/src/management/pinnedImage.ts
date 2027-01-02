@@ -4,6 +4,7 @@ export type PinnedImageRequest = {
   name: string;
   image: string;
   revision?: string;
+  tag?: string;
 };
 export type PinnedImageClient = (request: PinnedImageRequest) => Promise<unknown>;
 

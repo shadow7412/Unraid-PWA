@@ -10,7 +10,7 @@ audit before Internet-facing deployment.
 - Queries use a fixed HTTPS Unraid GraphQL origin and the official API key
   header. Container listing returns names, ID, configured image and state,
   not arbitrary inspection JSON, environment values, or labels.
-- Lifecycle tools work only for exact operator-allowlisted container names.
+- Lifecycle tools work on any exact existing named container when the service is explicitly write-enabled. The MCP service itself must be managed through native Unraid.
   Preview reads live capabilities and container revision; execute requires
   that revision, refuses stale plans, audits attempts and outcomes, and
   does not blindly retry uncertain mutations. Restart uses the native
@@ -63,7 +63,8 @@ commit them or put them in tool arguments):
 | UNRAID_MCP_PORT             | Defaults to 3002.                                                                                                     |
 | UNRAID_MCP_HOST             | Defaults to 127.0.0.1. Bind to a private container interface only behind authenticated TLS ingress.                   |
 | UNRAID_MCP_ORIGINS          | Exact allowed browser origins if needed; no wildcard. Absent Origin is allowed for authenticated non-browser clients. |
-| UNRAID_MCP_WRITE_CONTAINERS | Comma-delimited exact container names; empty disables all writes.                                                     |
+| UNRAID_MCP_WRITES           | Explicit `true` enables management writes for exact existing containers, not bulk operations. Defaults disabled.       |
+| UNRAID_MCP_SELF_CONTAINER    | Exact name of the management service itself; required for write-enabled MCP.                                            |
 | UNRAID_MCP_AUDIT_FILE       | Private audit file, required for write-enabled service. Only action, target name, result and timestamp are recorded.  |
 
 Configure optional template support only by operator-controlled mounts:
@@ -80,14 +81,19 @@ carry the dedicated Bearer token. The health endpoint only exposes service
 readiness. Use authenticated TLS ingress and configure the target MCP client
 with supported authorization; integrating delegated OIDC authorization is a
 separate step. Do not reuse the Unraid admin account or API key as the MCP
-bearer. Verify the account scope and read-only listing before enabling exact
-write targets; production testing must not touch unrelated services.
+bearer. Verify the account scope and read-only listing before explicitly enabling writes. Existing deployments must migrate from `UNRAID_MCP_WRITE_CONTAINERS` to `UNRAID_MCP_WRITES=true` with the exact self name and private audit file; the legacy variable does not silently enable writes. Production testing must not touch unrelated services.
 
 These tools intentionally have **no arbitrary GraphQL, file read, shell,
 container removal, image pruning, Docker socket or bulk-update operation**.
 
-## Optional pinned-image deployment adapter
+## Optional confirmed tag/immutable image deployment adapter
 
-An explicitly configured private Unix socket (`UNRAID_MCP_DEPLOY_SOCKET`) enables preview and confirmed immutable-image deployment tools. The host adapter `scripts/pinned-deploy-host.py` uses a root-owned policy mapping exact container names to either one approved image repository (recommended for routine upgrades) or an explicit list of approved immutable image digests, plus optional fixed pre/post health hook executable paths. Repository mode accepts any immutable digest in exactly that repository and never a mutable tag, a different repository, or wildcard. The two policy modes are mutually exclusive. Configure e.g. {"fixture":{"approved_repository":"registry.example/owner/app"}}; no application-specific names or release hashes belong in source code. The preview revision binds the candidate digest, target, current runtime configuration and policy, so confirmation cannot be reused for another image. It accepts only typed preview/apply requests; no shell command or arbitrary path input, and no Docker socket in the MCP service. It rejects unsupported custom networks and cleanup configurations, checks the container revision immediately before stopping, preserves existing configuration, retains the rollback container until verification, verifies labels/environment/mounts, and rolls back a failed candidate. After successful verification the old container is removed without deleting volumes or its immutable image; the previous image is returned for rollback. A root operator must supply a backup and application health hook appropriate for each managed target.
+An explicitly configured private Unix socket (`UNRAID_MCP_DEPLOY_SOCKET`) enables the existing `preview_pinned_image_deployment` and `deploy_pinned_image` tools. There is no per-container or per-digest allowlist. The separately installed, root-managed host adapter `scripts/pinned-deploy-host.py` independently verifies the exact live container identity and its existing image repository. Install its version-matched companion `terminal/template-host.py` in the same relative layout as in the repository. Keep the private Unix socket and root-owned policy file; the policy now supplies **only optional fixed per-container before/after executable hooks**, and an empty object is valid. Legacy approved repository/image entries no longer authorize or restrict targets. No caller-provided executable, host path, registry, network or shell command is accepted.
+
+Preview `image` accepts a bare Docker tag (including case-sensitive tags), an explicit tag in the exact current repository, or a same-repository immutable `repo@sha256:...` reference. Read-only `docker manifest inspect --verbose` resolves tagged images to the single matching platform digest without pulling. A missing or ambiguous manifest is a failed preview, not a reason to guess or change repositories. The plan returns `to` (the immutable candidate), optional `tag`, `requestedImage`, `templateRepository`, and `revision` binding the exact live configuration, template bytes, target, tag, digest, and root-approved hooks. Show these to the owner. Apply must pass the exact `name`, `image` equal to `to`, `tag` if returned, and `revision`. A changed tag, digest, container, template or hook policy requires a new preview; apply never re-resolves the mutable tag. A registry tag moving after preview cannot change the approved digest. The plugin tool schema may need refreshing to expose the optional `tag` field.
+
+DockerMan-managed containers reuse the existing exact-runtime and native template transaction. Only the direct-child `Repository` field is changed to the approved tag (or immutable reference); all unrelated bytes, ownership, permissions and runtime configuration remain intact. The replacement runs the approved digest, not whatever that tag points to later. The native saved tag is intentionally mutable for future explicit DockerMan updates. Stable running and stopped containers retain their state. The companion verifies runtime configuration, supported network/port/mount configuration, immutable image identity and health, and retains the rollback container and original template until verification. A failed replacement restores the previous runtime/template. The previous immutable image ID is retained in the receipt. A Compose project or another manager must update its own definition; an unmanaged container without a saved native template can use the existing bridge-only runtime deployment, but the receipt explicitly marks it as having no persistent template. Unsupported cleanup, shared/static networking or volume inheritance fail closed. No broad Docker socket is mounted into the MCP service; all host adapter requests remain typed.
+
+The MCP service cannot change itself: set the exact current management container name as `UNRAID_MCP_SELF_CONTAINER`. The host adapter additionally rejects containers configured with the management service's dedicated key/bearer variables. Use a separate native Unraid maintenance route for the MCP service itself.
 
 A native API configured without TLS may be accessed through explicit `UNRAID_MCP_LOCAL_HTTP=true` only at IPv4 loopback (e.g. host networking); remote HTTP remains forbidden. The MCP endpoint itself should remain private until an authenticated TLS ingress is configured.

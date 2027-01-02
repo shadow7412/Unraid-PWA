@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": {"start": "node server.mjs", "test": "node --test *.test.mjs"},
+  "scripts": {"start": "node server.mjs", "test": "node ../scripts/prepare-template-parser.mjs && node --test *.test.mjs && python3 -m unittest discover -s . -p 'test_template_host.py'"},
   "dependencies": {"ssh2": "^1.17.0", "ws": "^8.18.3"}
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
 import { hasLikelyWriteScopes, toManagementAccessUrl } from "../lib/ui";
 import type {
   ArrayData,
@@ -7,9 +7,9 @@ import type {
   PendingAction,
   ServerRecord,
   SharesData,
-  Tab,
   VmsData,
 } from "../types";
+import {usePageRoute} from "./usePageRoute";
 import { useUnraidActions } from "./useUnraidActions";
 import { useUnraidPolling, type DataState } from "./useUnraidPolling";
 
@@ -28,7 +28,7 @@ export function useUnraidAppController() {
     return Math.min(30000, Math.max(2000, Math.round(parsed)));
   });
 
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = usePageRoute();
   const [serverUrl, setServerUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [trustSelfSigned, setTrustSelfSigned] = useState(true);
@@ -78,6 +78,13 @@ export function useUnraidAppController() {
   const [vmSearch, setVmSearch] = useState("");
   const [dockerInfoOpenId, setDockerInfoOpenId] = useState<string | null>(null);
   const [vmInfoOpenId, setVmInfoOpenId] = useState<string | null>(null);
+  // Back/Forward and normal page navigation must not resurrect an action
+  // confirmation or dialog scoped to the previous page.
+  useLayoutEffect(()=>{
+    setDockerInfoOpenId(null);
+    setVmInfoOpenId(null);
+    setPendingAction(null);
+  },[tab]);
 
   const activeServer = useMemo(
     () => servers.find((server) => server.id === activeServerId) ?? null,
