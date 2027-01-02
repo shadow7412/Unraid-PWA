@@ -192,46 +192,59 @@ export function nativeProfileFingerprint(server:StoredServer):string {
 
 type NativeLane = {tail:Promise<unknown>;reads:Map<string,Promise<unknown>>};
 const nativeLanes = new Map<string, NativeLane>();
+
+// A write can be a single request or a compound validation/write operation.
+// In either case the entire operation occupies one dynamic native lane slot;
+// reads queued afterwards cannot coalesce with a pre-write read.
+function enqueueNative<T>(server:StoredServer,optionalRead:boolean,readKey:string|undefined,run:()=>Promise<T>):Promise<T> {
+  const laneKey=server.id+(optionalRead?":optional":":dynamic");
+  const lane=nativeLanes.get(laneKey)??{tail:Promise.resolve(),reads:new Map<string,Promise<unknown>>()};
+  nativeLanes.set(laneKey,lane);
+  if(readKey===undefined){
+    lane.reads.clear();
+  }else{
+    const existing=lane.reads.get(readKey);
+    if(existing)return existing as Promise<T>;
+  }
+
+  const result=lane.tail.then(run);
+  if(readKey!==undefined)lane.reads.set(readKey,result);
+  lane.tail=result.catch(()=>undefined);
+  void result.finally(()=>{
+    if(readKey!==undefined&&lane.reads.get(readKey)===result)lane.reads.delete(readKey);
+    const tail=lane.tail;
+    void tail.then(()=>{if(lane.tail===tail&&!lane.reads.size&&nativeLanes.get(laneKey)===lane)nativeLanes.delete(laneKey);});
+  }).catch(()=>undefined);
+  return result;
+}
+
+// Only call directly while occupying a native lane slot.
+async function requestNativeGraphql<T>(server:StoredServer,query:string,variables:Record<string,unknown>):Promise<T> {
+  const operation=query.match(/^\s*(?:query|mutation)\s+([A-Za-z_][A-Za-z_0-9]*)/)?.[1]??"anonymous";
+  const started=performance.now();let outcome="ok";
+  try {
+    const {data}=await requestGraphql<T>(server.baseUrl,server.apiKey,server.trustSelfSigned,query,variables);
+    return data;
+  }catch(error){
+    outcome=isSchemaCompatibilityError(error)?"schema-incompatible":"failed";
+    throw error;
+  }finally{
+    // Code-defined operation names, including variant names, and no data,
+    // variables, credentials, hostnames or raw upstream error strings.
+    console.info("Native GraphQL",operation,Math.round(performance.now()-started)+"ms",outcome);
+  }
+}
+
 export async function gqlRequest<T>(query: string, variables: Record<string, unknown> = {}, selectedServer?: StoredServer,optionalRead=false): Promise<T> {
   const server = selectedServer ?? await loadServer();
   if (!server) throw new Error("Server not configured yet.");
 
   // All callers using the same profile share one native transport lane, not
   // just one browser tab. Coalesce identical reads, never mutations.
-  const laneKey=server.id+(optionalRead?":optional":":dynamic");
-  const lane=nativeLanes.get(laneKey)??{tail:Promise.resolve(),reads:new Map<string,Promise<unknown>>()};
-  nativeLanes.set(laneKey,lane);
   const isRead=/^\s*query\b/.test(query);
-  // A subsequent read must not reuse a pre-mutation result. The lane still
-  // serializes those already queued, without coalescing or replaying writes.
   if(optionalRead&&!isRead)throw Error("Optional native lane is read-only");
-  if(!isRead)lane.reads.clear();
-  const key=JSON.stringify([nativeProfileFingerprint(server),query,variables]);
-  const existing=isRead?lane.reads.get(key):undefined;
-  if(existing)return existing as Promise<T>;
-  const operation=query.match(/^\s*(?:query|mutation)\s+([A-Za-z_][A-Za-z_0-9]*)/)?.[1]??"anonymous";
-  const result=lane.tail.then(async()=>{
-    const started=performance.now();let outcome="ok";
-    try {
-      const {data}=await requestGraphql<T>(server.baseUrl,server.apiKey,server.trustSelfSigned,query,variables);
-      return data;
-    }catch(error){
-      outcome=isSchemaCompatibilityError(error)?"schema-incompatible":"failed";
-      throw error;
-    }finally{
-      // Code-defined operation names, including variant names, and no data,
-      // variables, credentials, hostnames or raw upstream error strings.
-      console.info("Native GraphQL",operation,Math.round(performance.now()-started)+"ms",outcome);
-    }
-  });
-  if(isRead)lane.reads.set(key,result);
-  lane.tail=result.catch(()=>undefined);
-  void result.finally(()=>{
-    if(isRead&&lane.reads.get(key)===result)lane.reads.delete(key);
-    const tail=lane.tail;
-    void tail.then(()=>{if(lane.tail===tail&&!lane.reads.size&&nativeLanes.get(laneKey)===lane)nativeLanes.delete(laneKey);});
-  }).catch(()=>undefined);
-  return result;
+  const readKey=isRead?JSON.stringify([nativeProfileFingerprint(server),query,variables]):undefined;
+  return enqueueNative(server,optionalRead,readKey,()=>requestNativeGraphql<T>(server,query,variables));
 }
 
 function readScopesFromHeaders(headers: IncomingHttpHeaders): string[] {
@@ -670,30 +683,41 @@ export async function deleteContainer(containerId:string,name:string,state:strin
   if(activeDockerDeletes.has(key))throw new DockerDeleteRejected("Container deletion is already being submitted.",409);
   activeDockerDeletes.add(key);
   try{
-    // A new exact inventory read, never a cached row or a name-based deletion.
-    const fresh=await gqlRequest<{docker?:{containers?:unknown}}>(
-      "query DockerDeleteIdentity { docker { containers { id names state } } }",{},server);
-    const rows=fresh.docker?.containers;
-    const matches=Array.isArray(rows)?rows.filter(row=>row?.id===containerId):[];
-    if(matches.length!==1||!Array.isArray(matches[0].names)||typeof matches[0].names[0]!=="string"||
-      matches[0].names[0].replace(/^\//,"")!==name||matches[0].state!==state)
-      throw new DockerDeleteRejected("Container identity or state changed; reopen the confirmation.",409);
-    const current=await loadServer();
-    if(!current||nativeProfileFingerprint(current)!==nativeProfileFingerprint(server))
-      throw new DockerDeleteRejected("Active server changed; reopen the confirmation.",409);
-    // Native deletion is deliberately forceful, as disclosed in confirmation.
-    // NO alternate mutation or retry on ambiguous error, no image removal.
-    try{
-      const deleted=await gqlRequest<{docker?:{removeContainer?:unknown}}>(
-        "mutation DockerDelete($id: PrefixedID!) { docker { removeContainer(id: $id, withImage: false) } }",{id:containerId},server);
-      if(deleted.docker?.removeContainer!==true)throw Error("Native API did not confirm container deletion.");
-    }finally{
-      // Both success and uncertain mutation outcomes require fresh inventory.
-      // Do not reuse a pre-write sample as evidence of the current state.
-      const cache=dockerCaches.get(server.id);
-      if(cache?.fingerprint===nativeProfileFingerprint(server))dockerCaches.delete(server.id);
-      notifyTelemetryChange(server.id);
-    }
+    const verifyProfile=async()=>{
+      const current=await loadServer();
+      if(!current||nativeProfileFingerprint(current)!==nativeProfileFingerprint(server))
+        throw new DockerDeleteRejected("Active server changed; reopen the confirmation.",409);
+    };
+    // Hold one lane slot from the live identity read through dispatch, so a
+    // competing PWA lifecycle write cannot invalidate the confirmed state
+    // while this delete waits behind it. Native clients outside this process
+    // can still change state; the immutable ID prevents deleting a replacement.
+    await enqueueNative(server,false,undefined,async()=>{
+      await verifyProfile();
+      // Explicitly bypass inventory caching on releases that support it.
+      // An incompatible read fails closed; do not fall back to stale data.
+      const fresh=await requestNativeGraphql<{docker?:{containers?:unknown}}>(
+        server,"query DockerDeleteIdentity { docker { containers(skipCache: true) { id names state } } }",{});
+      const rows=fresh.docker?.containers;
+      const matches=Array.isArray(rows)?rows.filter(row=>row?.id===containerId):[];
+      if(matches.length!==1||!Array.isArray(matches[0].names)||typeof matches[0].names[0]!=="string"||
+        matches[0].names[0].replace(/^\//,"")!==name||matches[0].state!==state)
+        throw new DockerDeleteRejected("Container identity or state changed; reopen the confirmation.",409);
+      await verifyProfile();
+      // Native deletion is deliberately forceful, as disclosed in confirmation.
+      // NO alternate mutation or retry on ambiguous error, no image removal.
+      try{
+        const deleted=await requestNativeGraphql<{docker?:{removeContainer?:unknown}}>(
+          server,"mutation DockerDelete($id: PrefixedID!) { docker { removeContainer(id: $id, withImage: false) } }",{id:containerId});
+        if(deleted.docker?.removeContainer!==true)throw Error("Native API did not confirm container deletion.");
+      }finally{
+        // Both success and uncertain mutation outcomes require fresh inventory.
+        // Do not reuse a pre-write sample as evidence of the current state.
+        const cache=dockerCaches.get(server.id);
+        if(cache?.fingerprint===nativeProfileFingerprint(server))dockerCaches.delete(server.id);
+        notifyTelemetryChange(server.id);
+      }
+    });
   }finally{activeDockerDeletes.delete(key);}
 }
 

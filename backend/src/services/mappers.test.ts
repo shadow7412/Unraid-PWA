@@ -92,6 +92,45 @@ describe("mappers", () => {
     assert.deepEqual(result.summary, { running: 3, stopped: 1 });
   });
 
+  it("prefers native folder membership over earlier duplicated root entries for Compose containers", () => {
+    const result = mapDocker({
+      docker: {
+        containers: [
+          { id: "a", names: ["/Alpha"], labels: { "com.docker.compose.project": "compose-project" }, state: "RUNNING" },
+          { id: "b", names: ["/Beta"], labels: { "com.docker.compose.project": "compose-project" }, state: "EXITED" },
+          { id: "c", names: ["/Gamma"], state: "RUNNING" },
+          { id: "d", names: ["/Delta"], state: "RUNNING" },
+        ],
+        organizer: { views: [{ id: "default", rootId: "root", flatEntries: [
+          { id: "root", type: "folder", name: "Root" },
+          { id: "root-a", type: "container", parentId: "root", position: 0, meta: { id: "a" } },
+          { id: "root-b", type: "container", parentId: "root", position: 1, meta: { id: "b" } },
+          { id: "manual", type: "folder", name: "Manual", parentId: "root", position: 2 },
+          { id: "a", type: "container", parentId: "manual", position: 0, meta: { id: "a" } },
+          { id: "nested", type: "folder", name: "Nested", parentId: "manual", position: 1 },
+          { id: "nested-a", type: "container", parentId: "nested", position: 0, meta: { id: "a" } },
+          { id: "nested-c", type: "container", parentId: "nested", position: 1, meta: { id: "c" } },
+          { id: "root-b-duplicate", type: "container", parentId: "root", position: 3, meta: { id: "b" } },
+          { id: "root-c-duplicate", type: "container", parentId: "root", position: 4, meta: { id: "c" } },
+        ] }] },
+      },
+    });
+    // The root placeholders must not conceal a genuine native assignment.
+    // Existing explicit-folder priority, sibling positions, and leftovers remain.
+    assert.deepEqual(result.organizer, [
+      { type: "container", containerId: "b" },
+      { type: "folder", id: "manual", name: "Manual", children: [
+        { type: "container", containerId: "a" },
+        { type: "folder", id: "nested", name: "Nested", children: [
+          { type: "container", containerId: "c" },
+        ] },
+      ] },
+      { type: "container", containerId: "d" },
+    ]);
+    assert.deepEqual(result.containers.map(c => c.composeProject), ["compose-project", "compose-project", undefined, undefined]);
+    assert.deepEqual(result.summary, { running: 3, stopped: 1 });
+  });
+
   it("ignores malformed and disconnected organizer entries without dropping live containers", () => {
     const payload = { docker: { containers: [{ id: "a", name: "Alpha" }], organizer: {
       views: [{ id: "default", rootId: "root", flatEntries: [

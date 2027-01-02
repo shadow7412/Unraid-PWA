@@ -79,14 +79,25 @@ export function mapDockerOrganizer(
         const matches = string(candidate) ? byName.get(nameOf(candidate)) : undefined;
         if (matches?.length === 1) container = matches[0];
       }
-      if (!container || placed.has(container.id)) continue;
-      placed.add(container.id);
+      if (!container) continue;
+      // A root entry may duplicate a container's explicit native folder
+      // assignment. Reserve explicit members first, then deduplicate root
+      // entries in their original displayed order.
+      if (parent !== rootId) {
+        if (placed.has(container.id)) continue;
+        placed.add(container.id);
+      }
       result.push({ type: "container", containerId: container.id });
     }
     return result;
   }
 
-  const layout = resolve(rootId);
+  const layout = resolve(rootId).filter(node => {
+    if (node.type === "folder") return true;
+    if (placed.has(node.containerId)) return false;
+    placed.add(node.containerId);
+    return true;
+  });
   // Container additions, stale IDs, unavailable entries and ungrouped rows
   // must not vanish from the PWA. Keep the API's existing order for leftovers.
   for (const container of containers) {
